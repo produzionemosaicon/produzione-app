@@ -148,7 +148,9 @@ export default function SbloccoTab({ sbl, foto }) {
   const calzs = useMemo(() => [...new Set(all.map((r) => r.calz).filter(Boolean))].sort(), [all]);
   const list = useMemo(() => {
     const ql = q.trim().toLowerCase();
-    return base.filter((r) => (!fc || (r.cliente || "—") === fc) && (!fs || r.stag === fs) && (!fz || r.calz === fz) && (!ql || `${r.cliente} ${r.modello} ${r.note} ${r.stato}`.toLowerCase().includes(ql)));
+    return base.filter((r) => (!fc || (r.cliente || "—") === fc) && (!fs || r.stag === fs) && (!fz || r.calz === fz) && (!ql || `${r.cliente} ${r.modello} ${r.note} ${r.stato}`.toLowerCase().includes(ql)))
+      /* raggruppa per cliente (A→Z, senza cliente in fondo); dentro il cliente resta l'ordine del foglio */
+      .sort((a, b) => { const ca = (a.cliente || "").trim().toUpperCase(), cb = (b.cliente || "").trim().toUpperCase(); if (ca !== cb) { if (!ca) return 1; if (!cb) return -1; return ca.localeCompare(cb, "it"); } return (a.o || 0) - (b.o || 0); });
   }, [base, q, fc, fs, fz]);
   const shown = list.slice(0, limit);
   const paiaTot = list.reduce((a, r) => a + (+r.paia || 0), 0);
@@ -422,8 +424,8 @@ export default function SbloccoTab({ sbl, foto }) {
           <colgroup>{W.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
           {head()}
           <tbody>
-            {shown.map((r) => (
-              <tr key={r.id} data-id={r.id} className={r.id === newId ? "newrow" : ""} style={r.h ? { ["--rh"]: r.h + "px" } : undefined}>
+            {shown.map((r, k) => (
+              <tr key={r.id} data-id={r.id} className={[r.id === newId ? "newrow" : "", k < shown.length - 1 && (shown[k + 1].cliente || "").trim().toUpperCase() !== (r.cliente || "").trim().toUpperCase() ? "gend" : ""].filter(Boolean).join(" ") || undefined} style={r.h ? { ["--rh"]: r.h + "px" } : undefined}>
                 {COLS.map((c, i) => { const el = cell(r, c); return i < NF ? cloneElement(el, { className: (el.props.className || "") + " fz" + (i === NF - 1 ? " fzl" : ""), style: { left: lefts[i] } }) : el; })}
               </tr>
             ))}
@@ -504,6 +506,7 @@ font:13px/1.35 'Inter',-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink)
 .sbl tbody tr:nth-child(even) td{background:#f6f7fb}
 .sbl tbody td{border-bottom:2px solid var(--rowline)}
 .sbl tbody tr:last-child td{border-bottom:0}
+.sbl tbody tr.gend td{border-bottom:3px solid #e0262f}
 .sbl thead th{position:sticky;top:0;z-index:3;color:#fff;font-size:10.5px;font-weight:700;letter-spacing:.05em;padding:6px 4px;text-align:center;vertical-align:middle;border-right:1px solid rgba(255,255,255,.18);border-bottom:0}
 .sbl thead tr.h th{top:0}
 .sbl .g0,.sbl .g1,.sbl .g2,.sbl .g3,.sbl .g4,.sbl .g5{background:#1f2a4d!important}
