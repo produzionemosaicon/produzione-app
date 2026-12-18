@@ -67,6 +67,9 @@ const OPTD = [["—", "—  (non serve)", "#b3bbcb"], ["", "svuota", "#e2e6ee"]]
 const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignora */ } };
 const fmtDate = (ts) => { if (!ts) return ""; const d = new Date(ts); return `${d.getDate()}/${d.getMonth() + 1}`; };
+/* fornitore ricavato dal codice: vale solo se quel codice, per quel componente, è sempre stato usato con lo stesso fornitore */
+const codeKey = (v) => String(v || "").trim().toUpperCase();
+const codeValido = (v) => { const c = codeKey(v); return !!c && norm(c) !== "NS" && !/^(DA FARE|DA RIVEDERE|ESISTE|IN ATTESA|ATTESA|STAND|TBC|TBD|OK|NO|KO)\b/.test(c); };
 const dbSet = (path, v) => set(ref(db, path), v === undefined || v === "" ? null : v);
 
 /* cella di testo modificabile: salva quando si esce dalla cella */
@@ -153,6 +156,26 @@ export default function SbloccoTab({ sbl, foto }) {
       .sort((a, b) => { const ca = (a.cliente || "").trim().toUpperCase(), cb = (b.cliente || "").trim().toUpperCase(); if (ca !== cb) { if (!ca) return 1; if (!cb) return -1; return ca.localeCompare(cb, "it"); } return (a.o || 0) - (b.o || 0); });
   }, [base, q, fc, fs, fz]);
   const shown = list.slice(0, limit);
+  /* codice → fornitore (unico) per ogni componente, imparato da tutte le righe */
+  const supMap = useMemo(() => {
+    const m = {};
+    all.forEach((r) => COMP.forEach((k) => {
+      const c = (r.c || {})[k] || {}; const f = String(c.f || "").trim();
+      if (!codeValido(c.k) || !f || norm(f) === "NS") return;
+      const key = k + "|" + codeKey(c.k); (m[key] = m[key] || new Set()).add(f);
+    }));
+    return m;
+  }, [all]);
+  const supFor = (k, code) => { if (!codeValido(code)) return ""; const st = supMap[k + "|" + codeKey(code)]; return st && st.size === 1 ? [...st][0] : ""; };
+  const fillable = useMemo(() => {
+    const out = [];
+    list.forEach((r) => COMP.forEach((k) => {
+      const c = (r.c || {})[k] || {};
+      if (String(c.f || "").trim()) return;
+      const f = supFor(k, c.k); if (f) out.push([r.id, k, f]);
+    }));
+    return out;
+  }, [list, supMap]);
   const paiaTot = list.reduce((a, r) => a + (+r.paia || 0), 0);
 
   useEffect(() => { if (fc && !clients[fc]) setFc(""); }, [clients, fc]);
@@ -183,7 +206,24 @@ export default function SbloccoTab({ sbl, foto }) {
 
   const flash = (msg, undo) => { setToast({ msg, undo }); clearTimeout(flash.t); flash.t = setTimeout(() => setToast(null), 6000); };
 
-  const commit = (id, key, v) => { if (!canEdit) return; dbSet(`sblocchi/${id}/${key.startsWith("c.") ? key.replace(/\./g, "/") : key}`, key === "paia" ? (v === "" ? "" : (Number.isFinite(+v) ? +v : v)) : v); };
+  const commit = (id, key, v) => {
+    if (!canEdit) return;
+    const mk = /^c\.([A-Z]+)\.k$/.exec(key);
+    if (mk && String(v).trim() && !String(((((sbl[id] || {}).c || {})[mk[1]] || {}).f) || "").trim()) {
+      const f = supFor(mk[1], v);
+      if (f) { dbSet(`sblocchi/${id}/c/${mk[1]}/f`, f); flash(`Fornitore ${mk[1].toLowerCase()} compilato: ${f}`, () => dbSet(`sblocchi/${id}/c/${mk[1]}/f`, null)); }
+    }
+    dbSet(`sblocchi/${id}/${key.startsWith("c.") ? key.replace(/\./g, "/") : key}`, key === "paia" ? (v === "" ? "" : (Number.isFinite(+v) ? +v : v)) : v);
+  };
+
+  /* compila in una volta i fornitori mancanti dove il codice c'è già */
+  const fillSuppliers = () => {
+    if (!fillable.length || !canEdit) return;
+    if (!window.confirm(`Compilare ${fillable.length} fornitori mancanti (${new Set(fillable.map((x) => x[0])).size} articoli) usando il fornitore già associato a quello stesso codice?\n\nPuoi annullare subito dopo.`)) return;
+    const up = {}; fillable.forEach(([id, k, f]) => { up[`sblocchi/${id}/c/${k}/f`] = f; });
+    update(ref(db), up);
+    flash(`${fillable.length} fornitori compilati`, () => { const u = {}; fillable.forEach(([id, k]) => { u[`sblocchi/${id}/c/${k}/f`] = null; }); update(ref(db), u); });
+  };
 
   /* menu a tendina per le celle di stato */
   const openMenu = useCallback((el, kind) => {
@@ -385,6 +425,7 @@ export default function SbloccoTab({ sbl, foto }) {
           </div>
           <input className="srch" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Cerca modello, note…" />
           <button className="btn pri" onClick={() => setModal("add")}>+ Aggiungi articolo</button>
+          <button className="btn" disabled={!fillable.length} onClick={fillSuppliers} title="Dove il codice c'è ma il fornitore è vuoto, usa il fornitore già associato a quel codice">Compila fornitori mancanti ({fillable.length})</button>
           <label className="hs">Altezza righe <input type="range" min="44" max="200" value={rh} onChange={(e) => setRh(+e.target.value)} /></label>
           <label className="hs">Zoom <input type="range" min="40" max="160" value={zoom} onChange={(e) => setZoom(+e.target.value)} /><span className="zv">{zoom}%</span></label>
           <select value={fs} onChange={(e) => { setFs(e.target.value); setLimit(PAGE); }}><option value="">Tutte le stagioni</option>{stags.map((s) => <option key={s}>{s}</option>)}</select>
