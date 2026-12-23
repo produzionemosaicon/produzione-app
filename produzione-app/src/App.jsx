@@ -3703,7 +3703,10 @@ const piRowKey = (r) => [r.b, r.c, r.a, r.k, r.bl, r.r].map((x) => String(x || "
 // stagioni che non fanno gruppo a sé (seguono la stagione del blocco precedente): niente riga rossa
 const PI_STAG_NEUTRE = ["PES", "AJOUTS", "UNIFOR", "UNIFORM"];
 const piStag = (r) => String(r.s || "").trim().toUpperCase();
+// r.dopo = "serie/numero/riga" (facoltativo): la riga si mette subito dopo quella riga Gea invece che nel posto del suo blocco
 const piBlKey = (r) => {
+  const d = String(r.dopo || "").match(/^(\d+)\/(\d+)\/(\d+)$/);
+  if (d) return [0, +d[1], +d[2], +d[3] + 0.5, r.o || 0];
   const m = String(r.bl || "").match(/(\d+)\s*\/\s*(\d+)/);
   return [m ? 0 : 1, m ? +m[1] : 0, m ? +m[2] : 0, parseInt(r.r, 10) || 0, r.o || 0];
 };
