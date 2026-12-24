@@ -78,6 +78,50 @@ function ScegliArticolo({ lista, value, onChange, art }) {
   );
 }
 
+/* Situazione di ogni articolo in un giorno */
+function calcola(articoli, movs, cont, g) {
+  const o = {};
+  articoli.forEach((a) => { const c = cont?.[a.id]; o[a.id] = { ini: 0, in: 0, sp: 0, ret: 0, fine: 0, cont: c ? c.n : null }; });
+  movs.forEach((x) => {
+    const v = o[x.a]; if (!v || x.g > g) return;
+    const n = segno(x.t) * x.n; v.fine += n;
+    if (x.g < g) v.ini += n; else if (x.t === "IN") v.in += x.n; else if (x.t === "SP") v.sp += x.n; else v.ret += n;
+  });
+  return o;
+}
+const somma = (l) => l.reduce((t, { v }) => ({ ini: t.ini + v.ini, in: t.in + v.in, sp: t.sp + v.sp, ret: t.ret + v.ret, fine: t.fine + v.fine }), { ini: 0, in: 0, sp: 0, ret: 0, fine: 0 });
+
+/* Foglio A4 per la verifica fisica: giacenza dell'app, casella per le paia contate, differenza e note */
+function stampa({ g, righe, filtro }) {
+  const e = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const l = righe.filter(({ v }) => v.fine !== 0 || v.cont !== null);
+  const corpo = [...new Set(l.map(({ a }) => a.c))].map((c) => {
+    const rr = l.filter(({ a }) => a.c === c);
+    return `<tr class="cli"><td>${e(c)}</td><td class="n">${nf(somma(rr).fine)}</td><td></td><td></td><td></td></tr>` + rr.map(({ a, v }) => {
+      const d = v.cont === null ? "" : v.cont - v.fine;
+      return `<tr><td class="art">${e(nomeCorto(a))}</td><td class="n">${nf(v.fine)}</td><td class="n">${v.cont === null ? "" : nf(v.cont)}</td><td class="n">${d > 0 ? "+" : ""}${d}</td><td></td></tr>`;
+    }).join("");
+  }).join("");
+  const html = `<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Giacenza magazzino ${fd(g).replace(/\//g, "-")}</title><style>
+    @page { size: A4 portrait; margin: 10mm }
+    body { font: 11pt Arial, sans-serif; color: #000; margin: 0 } h1 { font-size: 16pt; margin: 0 0 2mm } p { margin: 0 0 4mm }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed } thead { display: table-header-group } tr { break-inside: avoid }
+    th, td { border: 1px solid #555; padding: 1mm 2mm; text-align: left; overflow-wrap: anywhere } th { font-size: 9.5pt; background: #e6e6e6 }
+    .n { text-align: right; font-weight: bold } .cli td { background: #f0f0f0; font-weight: bold; break-after: avoid } .art { padding-left: 5mm }
+    .v td { height: 5mm } .firma { margin-top: 6mm; display: flex; gap: 15mm; break-inside: avoid } .firma div { flex: 1; border-bottom: 1px solid #000; padding-bottom: 6mm }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact }
+  </style></head><body><h1>Giacenza magazzino del ${fd(g)}</h1><p>Fine giornata: <b>${nf(somma(l).fine)} paia</b>, ${l.length} articoli${filtro ? `. Solo: ${e(filtro)}` : ""}</p>
+  <table><colgroup><col style="width:39%"><col style="width:11%"><col style="width:24%"><col style="width:10%"><col style="width:16%"></colgroup>
+  <thead><tr><th>Articolo</th><th>Giacenza</th><th>Contate</th><th>Diff.</th><th>Note</th></tr></thead>
+  <tbody>${corpo}<tr class="cli"><td>Trovati in magazzino ma non in elenco</td><td></td><td></td><td></td><td></td></tr>${'<tr class="v"><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(3)}</tbody></table>
+  <div class="firma"><div>Verificato da</div><div>Data e ora</div></div></body></html>`;
+  document.getElementById("mag-stampa")?.remove();
+  const f = document.createElement("iframe");
+  f.id = "mag-stampa"; f.title = "Stampa giacenza"; f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  f.onload = () => { f.contentWindow.focus(); f.contentWindow.print(); };
+  f.srcdoc = html; document.body.appendChild(f);
+}
+
 async function esporta({ g, righe, tot, clienti }) {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
@@ -116,6 +160,8 @@ export default function MagazzinoTab({ wide }) {
   const [busy, setBusy] = useState(false);
   const [conta, setConta] = useState({});
   const [fa, setFa] = useState(null);
+  const [mese, setMese] = useState("");
+  const [corr, setCorr] = useState(null); // correzione a mano della giacenza: { id, n }
 
   useEffect(() => onValue(ref(db, ROOT), (s) => { setData(s.exists() ? s.val() : {}); setErrLett(""); },
     () => setErrLett("Non riesco a leggere il magazzino: accesso al database negato.")), []);
@@ -126,24 +172,34 @@ export default function MagazzinoTab({ wide }) {
   const attivi = articoli.filter((a) => a.on !== false);
   const primo = useMemo(() => movs.reduce((m, x) => (!m || x.g < m ? x.g : m), ""), [movs]);
 
-  const calc = useMemo(() => {
-    const o = {};
-    articoli.forEach((a) => { const c = data?.cont?.[g]?.[a.id]; o[a.id] = { ini: 0, in: 0, sp: 0, ret: 0, fine: 0, cont: c ? c.n : null }; });
-    movs.forEach((x) => {
-      const v = o[x.a]; if (!v || x.g > g) return;
-      const n = segno(x.t) * x.n; v.fine += n;
-      if (x.g < g) v.ini += n; else if (x.t === "IN") v.in += x.n; else if (x.t === "SP") v.sp += x.n; else v.ret += n;
-    });
-    return o;
-  }, [articoli, movs, data, g]);
+  const calc = useMemo(() => calcola(articoli, movs, data?.cont?.[g], g), [articoli, movs, data, g]);
 
-  const somma = (l) => l.reduce((t, { v }) => ({ ini: t.ini + v.ini, in: t.in + v.in, sp: t.sp + v.sp, ret: t.ret + v.ret, fine: t.fine + v.fine }), { ini: 0, in: 0, sp: 0, ret: 0, fine: 0 });
   const mosso = (v) => v.ini || v.in || v.sp || v.ret || v.fine || v.cont !== null;
   const tutte = articoli.map((a) => ({ a, v: calc[a.id] }));
   const righe = tutte.filter(({ a, v }) => (!cli || a.c === cli) && trova(a, q) && (mosso(v) || (zeri && a.on !== false)));
   const tot = somma(righe);
   const nomiCli = [...new Set(articoli.map((a) => a.c))];
   const clienti = nomiCli.map((c) => { const l = righe.filter((r) => r.a.c === c); return { c, art: l.length, ...somma(l) }; }).filter((c) => c.art);
+  // Storico: tutti i giorni dalla partenza a oggi (sabati e domeniche solo se c'è stato qualcosa), dal più recente
+  const storico = useMemo(() => {
+    if (!primo || vista !== "storico") return [];
+    const con = new Set([...movs.map((x) => x.g), ...Object.keys(data?.cont || {})]);
+    const out = [];
+    for (let d = primo; d <= oggi(); d = sposta(d, 1)) {
+      const fest = [0, 6].includes(new Date(d + "T12:00:00").getDay());
+      if (!fest || con.has(d)) out.push(d);
+    }
+    return out.reverse();
+  }, [primo, movs, data, vista]);
+  const mesi = [...new Set(storico.map((d) => d.slice(0, 7)))];
+  const meseOk = mesi.includes(mese) ? mese : mesi[0];
+  const giorni = storico.filter((d) => d.startsWith(meseOk)).map((d) => {
+    const o = calcola(articoli, movs, data?.cont?.[d], d);
+    const rr = articoli.map((a) => ({ a, v: o[a.id] }));
+    const contati = rr.filter(({ v }) => v.cont !== null);
+    return { d, rr, t: somma(rr), daContare: rr.filter(({ v }) => v.cont === null && v.fine !== 0).length, contati: contati.length, diversi: contati.filter(({ v }) => v.cont !== v.fine).length };
+  });
+  const esito = (x) => (!x.contati ? ["Non verificata", T3] : x.diversi ? [`${x.diversi} con differenza${x.daContare ? `, ${x.daContare} da contare` : ""}`, RED] : x.daContare ? [`${x.daContare} da contare`, "#854D0E"] : ["Verificata", GRN]);
   const delGiorno = movs.filter((x) => x.g === g).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 
   const scrivi = async (fn, ok) => {
@@ -185,6 +241,20 @@ export default function MagazzinoTab({ wide }) {
     scrivi(() => set(ref(db, `${ROOT}/mov/${newId("m")}`), { g, a: a.id, t: diff > 0 ? "RP" : "RM", n: Math.abs(diff), note: "Da conteggio fisico", ts: Date.now(), u: utente() }), "Rettifica registrata.");
   };
 
+  // Correzione a mano: una sola rettifica per articolo e giorno (id cm-...), che si aggiorna se si corregge di nuovo
+  const salvaCorr = async (a, v) => {
+    if (!interoOk(corr.n, 0)) return setMsg({ t: "Scrivi la giacenza giusta, un numero intero." });
+    const id = `cm-${g}-${a.id}`, prima = data?.mov?.[id];
+    if (+corr.n === v.fine) return setCorr(null);
+    const n = (prima ? segno(prima.t) * prima.n : 0) + (+corr.n - v.fine);
+    const x = n === 0 ? null : { g, a: a.id, t: n > 0 ? "RP" : "RM", n: Math.abs(n), note: "Correzione manuale", ts: Date.now(), u: utente() };
+    const min = minimoDa([...movs.filter((m) => m.id !== id), ...(x ? [x] : [])], a.id, g);
+    if (min < 0 && !window.confirm(`Con questa correzione la giacenza di ${nome(a)} scende a ${min} paia in un giorno successivo. Salvare lo stesso?`)) return undefined;
+    const ok = await scrivi(() => set(ref(db, `${ROOT}/mov/${id}`), x), `Giacenza corretta: ${nome(a)}, da ${nf(v.fine)} a ${nf(+corr.n)} paia al ${fd(g)}.`);
+    if (ok) setCorr(null);
+    return undefined;
+  };
+
   const salvaArt = async () => {
     const x = { c: fa.c.trim().toUpperCase(), m: fa.m.trim().toUpperCase(), r: fa.r.trim().toUpperCase(), k: fa.k.trim().toUpperCase(), d: fa.d.trim().toUpperCase() };
     if (!x.c) return setMsg({ t: "Il cliente è obbligatorio." });
@@ -197,7 +267,7 @@ export default function MagazzinoTab({ wide }) {
   if (errLett) return <div role="alert" style={{ padding: 20, color: RED, fontFamily: FONT, fontWeight: 700 }}>{errLett}</div>;
   if (!data) return <div style={{ padding: 20, color: T3, fontFamily: FONT }}>Caricamento…</div>;
 
-  const cambiaG = (n) => { if (n) { setG(n); setConta({}); setMsg(null); } };
+  const cambiaG = (n) => { if (n) { setG(n); setConta({}); setCorr(null); setMsg(null); } };
   const numero = (t, v, c = TXT) => <div style={{ ...card, padding: "10px 12px", flex: "1 1 120px" }}><div style={{ fontSize: 12, color: T2, fontWeight: 600 }}>{t}</div><div style={{ fontFamily: MONO, fontSize: 22, fontWeight: 800, color: c }}>{nf(v)}</div></div>;
   const filtri = (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "12px 0" }}>
@@ -221,8 +291,8 @@ export default function MagazzinoTab({ wide }) {
         </div>
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-        {[["giorno", "Situazione"], ["movimenti", "Movimenti"], ["conteggio", "Conteggio"], ["articoli", "Articoli"]].map(([id, l]) => (
-          <Bt key={id} tono={vista === id ? "pieno" : "vuoto"} aria-pressed={vista === id} style={{ flex: wide ? "0 0 auto" : "1 1 40%" }} onClick={() => { setVista(id); setMsg(null); }}>{l}</Bt>
+        {[["giorno", "Situazione"], ["movimenti", "Movimenti"], ["conteggio", "Conteggio"], ["storico", "Storico"], ["articoli", "Articoli"]].map(([id, l]) => (
+          <Bt key={id} tono={vista === id ? "pieno" : "vuoto"} aria-pressed={vista === id} style={{ flex: wide ? "0 0 auto" : "1 1 30%", padding: wide ? "10px 14px" : "10px 6px" }} onClick={() => { setVista(id); setMsg(null); }}>{l}</Bt>
         ))}
       </div>
       {msg && <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 10, fontSize: 14, fontWeight: 600, background: msg.ok ? "#DCFCE7" : "#FEE2E2", color: msg.ok ? GRN : RED }}>{msg.t}</div>}
@@ -233,6 +303,7 @@ export default function MagazzinoTab({ wide }) {
           {numero("Inizio giorno", tot.ini)}{numero("Inscatolate", tot.in)}{numero("Spedite", tot.sp)}{tot.ret !== 0 && numero("Saldi / rettifiche", tot.ret)}{numero("Fine giorno", tot.fine, M)}
         </div>
         {filtri}
+        <div style={{ fontSize: 13, color: T2, marginBottom: 8 }}>Per correggere una giacenza tocca il numero nella colonna Fine e scrivi quello giusto.</div>
         <div style={{ display: "flex", flexDirection: wide ? "row" : "column", gap: 16, alignItems: wide ? "flex-start" : "stretch" }}>
           <div style={{ ...card, flex: 3, minWidth: 0, overflow: "auto", maxHeight: wide ? "68vh" : "none" }}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -241,10 +312,14 @@ export default function MagazzinoTab({ wide }) {
                 {righe.length === 0 && <tr><td colSpan={6} style={{ ...tdl, color: T3, padding: 14 }}>Nessun articolo da mostrare.</td></tr>}
                 {righe.map(({ a, v }) => (
                   <tr key={a.id}>
-                    <td style={tdl}><div style={{ fontSize: 11, color: T3, fontWeight: 700 }}>{a.c}</div><div style={{ fontWeight: 600 }}>{nomeCorto(a)}</div></td>
+                    <td style={tdl}><div style={{ fontSize: 11, color: T3, fontWeight: 700 }}>{a.c}</div><div style={{ fontWeight: 600 }}>{nomeCorto(a)}</div>
+                      {corr?.id === a.id && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", margin: "6px 0" }}>
+                        <input autoFocus inputMode="numeric" aria-label={`Giacenza giusta ${nome(a)}`} value={corr.n} onFocus={(e) => e.target.select()} onChange={(e) => setCorr({ id: a.id, n: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") salvaCorr(a, v); if (e.key === "Escape") setCorr(null); }} style={{ ...inp, width: 84, padding: "8px 6px", textAlign: "right", fontFamily: MONO }} />
+                        <Bt disabled={busy} onClick={() => salvaCorr(a, v)}>Salva</Bt><Bt tono="vuoto" onClick={() => setCorr(null)}>Annulla</Bt>
+                      </div>}</td>
                     <td style={td}>{nf(v.ini)}</td><td style={{ ...td, color: v.in ? GRN : T3 }}>{v.in ? nf(v.in) : "–"}</td><td style={{ ...td, color: v.sp ? RED : T3 }}>{v.sp ? nf(v.sp) : "–"}</td>
                     {wide && <td style={{ ...td, color: v.ret ? TXT : T3 }}>{v.ret ? nf(v.ret) : "–"}</td>}
-                    <td style={{ ...td, fontWeight: 800, color: v.fine < 0 ? RED : TXT }}>{nf(v.fine)}</td>
+                    <td style={td}><button onClick={() => { setCorr({ id: a.id, n: String(v.fine) }); setMsg(null); }} aria-label={`Correggi giacenza ${nome(a)}`} title="Correggi la giacenza" style={{ minWidth: 44, minHeight: 34, padding: "4px 6px", border: `1px solid ${BRD2}`, borderRadius: 8, background: S0, fontFamily: MONO, fontSize: 13, fontWeight: 800, color: v.fine < 0 ? RED : TXT, cursor: "pointer" }}>{nf(v.fine)}</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -257,7 +332,8 @@ export default function MagazzinoTab({ wide }) {
                 <tbody>{clienti.map((c) => <tr key={c.c}><td style={{ ...tdl, fontWeight: 600 }}>{c.c}</td><td style={td}>{c.art}</td><td style={{ ...td, fontWeight: 800 }}>{nf(c.fine)}</td></tr>)}</tbody>
               </table>
             </div>
-            <Bt tono="vuoto" style={{ width: "100%", marginTop: 10 }} disabled={!righe.length} onClick={() => esporta({ g, righe, tot, clienti }).catch(() => setMsg({ t: "Esportazione non riuscita. Riprova." }))}>Esporta in Excel</Bt>
+            <Bt style={{ width: "100%", marginTop: 10 }} disabled={!righe.length} onClick={() => stampa({ g, righe, filtro: [cli, q.trim()].filter(Boolean).join(", ") })}>Stampa per verifica</Bt>
+            <Bt tono="vuoto" style={{ width: "100%", marginTop: 8 }} disabled={!righe.length} onClick={() => esporta({ g, righe, tot, clienti }).catch(() => setMsg({ t: "Esportazione non riuscita. Riprova." }))}>Esporta in Excel</Bt>
           </div>
         </div>
       </>}
@@ -294,6 +370,7 @@ export default function MagazzinoTab({ wide }) {
       {vista === "conteggio" && <>
         <div style={{ fontSize: 13, color: T2 }}>Scrivi le paia contate a fine giornata del {fd(g)}. Se non tornano, «Rettifica» allinea la giacenza al conteggio.</div>
         {filtri}
+        <Bt style={{ marginBottom: 12 }} disabled={!righe.length} onClick={() => stampa({ g, righe, filtro: [cli, q.trim()].filter(Boolean).join(", ") })}>Stampa per verifica</Bt>
         <div style={{ ...card, overflow: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><th style={{ ...th, textAlign: "left" }}>Articolo</th><th style={th}>Giacenza</th><th style={th}>Contate</th><th style={th}>Diff.</th></tr></thead>
@@ -305,6 +382,28 @@ export default function MagazzinoTab({ wide }) {
                 <td style={{ ...td, fontWeight: 800, color: diff ? RED : GRN }}>{diff === null ? "" : diff === 0 ? "OK" : <>{diff > 0 ? "+" : ""}{diff}<br /><Bt tono="vuoto" disabled={busy} style={{ padding: "4px 8px", fontSize: 12, marginTop: 4 }} onClick={() => rettifica(a, v)}>Rettifica</Bt></>}</td>
               </tr>); })}</tbody>
           </table>
+        </div>
+      </>}
+
+      {vista === "storico" && <>
+        <select value={meseOk || ""} onChange={(e) => setMese(e.target.value)} aria-label="Mese" style={{ ...inp, maxWidth: 260, marginBottom: 12 }}>
+          {mesi.map((m) => <option key={m} value={m}>{new Date(m + "-15T12:00:00").toLocaleDateString("it-IT", { month: "long", year: "numeric" })}</option>)}
+        </select>
+        <div style={card}>
+          {giorni.length === 0 && <div style={{ padding: 14, fontSize: 13, color: T3 }}>Ancora nessuna giornata.</div>}
+          {giorni.map((x, i) => { const [t, c] = esito(x); return (
+            <div key={x.d} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", padding: "10px 14px", borderTop: i ? `1px solid ${BRD}` : "none" }}>
+              <div style={{ flex: "1 1 170px" }}>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>{new Date(x.d + "T12:00:00").toLocaleDateString("it-IT", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" })}</div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: c }}>{t}</div>
+              </div>
+              <div style={{ flex: "2 1 220px", fontSize: 13, color: T2 }}>
+                Inscatolate <b>{nf(x.t.in)}</b>, spedite <b>{nf(x.t.sp)}</b>{x.t.ret !== 0 && <>, saldi / rettifiche <b>{nf(x.t.ret)}</b></>}
+              </div>
+              <div style={{ fontFamily: MONO, fontSize: 18, fontWeight: 800, minWidth: 80, textAlign: "right" }}>{nf(x.t.fine)}</div>
+              <Bt tono="vuoto" onClick={() => { cambiaG(x.d); setCli(""); setQ(""); setVista("giorno"); }}>Apri</Bt>
+              <Bt tono="vuoto" onClick={() => stampa({ g: x.d, righe: x.rr })}>Stampa</Bt>
+            </div>); })}
         </div>
       </>}
 
