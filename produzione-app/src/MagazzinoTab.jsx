@@ -70,7 +70,7 @@ function ScegliArticolo({ lista, value, onChange, art }) {
     <div>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca: es. oasis gold" aria-label="Cerca articolo" style={inp} />
       <div style={{ ...card, marginTop: 6, maxHeight: 230, overflowY: "auto" }}>
-        {ris.length === 0 && <div style={{ padding: 12, fontSize: 13, color: T3 }}>Nessun articolo trovato. Puoi crearlo nella sezione Articoli.</div>}
+        {ris.length === 0 && <div style={{ padding: 12, fontSize: 13, color: T3 }}>Nessun articolo trovato. Aggiungilo con «Nuovo articolo».</div>}
         {ris.map((a) => (
           <button key={a.id} onClick={() => onChange(a.id)} style={{ display: "block", width: "100%", minHeight: 42, textAlign: "left", background: "none", border: "none", borderBottom: `1px solid ${BRD}`, padding: "8px 12px", fontSize: 14, fontFamily: FONT, color: TXT, cursor: "pointer" }}>
             <b>{a.c}</b> {nomeCorto(a) !== a.c && nomeCorto(a)}
@@ -260,7 +260,7 @@ export default function MagazzinoTab({ wide }) {
     scrivi(() => set(ref(db, `${ROOT}/mov/${x.id}`), null), "Movimento eliminato.");
     if (modId === x.id) { setModId(null); setForm(VUOTO); }
   };
-  const modifica = (x) => { setModId(x.id); setForm({ a: x.a, t: x.t, n: String(x.n), note: x.note || "" }); setVista("movimenti"); setMsg(null); window.scrollTo?.(0, 0); };
+  const modifica = (x) => { setModId(x.id); setForm({ a: x.a, t: x.t, n: String(x.n), note: x.note || "" }); setVista("movimenti"); setMsg(null); setFa(null); window.scrollTo?.(0, 0); };
 
   const salvaConta = (id) => {
     const t = conta[id]; if (t === undefined) return;
@@ -292,8 +292,18 @@ export default function MagazzinoTab({ wide }) {
     const x = { c: fa.c.trim().toUpperCase(), m: fa.m.trim().toUpperCase(), r: fa.r.trim().toUpperCase(), k: fa.k.trim().toUpperCase(), d: fa.d.trim().toUpperCase(), e: (fa.e || "").trim().toUpperCase() || null };
     if (!x.c) return setMsg({ t: "Il cliente è obbligatorio." });
     if (articoli.some((a) => a.id !== fa.id && nome(a).toUpperCase() === nome(x))) return setMsg({ t: "Esiste già un articolo uguale." });
-    const ok = await scrivi(() => update(ref(db, `${ROOT}/art/${fa.id || newId("a")}`), fa.id ? x : { ...x, on: true }), "Articolo salvato.");
-    if (ok) setFa(null);
+    const paia = !fa.id && vista !== "movimenti" ? String(fa.n || "").trim() : "";
+    if (paia && !interoOk(paia, 0)) return setMsg({ t: "Le paia devono essere un numero intero." });
+    const id = fa.id || newId("a");
+    const nuovo = { [`art/${id}`]: { ...x, on: true } };
+    if (+paia) nuovo[`mov/${newId("m")}`] = { g, a: id, t: "IN", n: +paia, note: "Articolo nuovo", ts: Date.now(), u: utente() };
+    const ok = await scrivi(() => (fa.id ? update(ref(db, `${ROOT}/art/${id}`), x) : update(ref(db, ROOT), nuovo)),
+      fa.id ? "Articolo salvato." : `Articolo aggiunto: ${nome(x)}${+paia ? `, ${nf(+paia)} paia inscatolate il ${fd(g)}` : ""}.`);
+    if (ok) {
+      setFa(null);
+      if (!fa.id && vista === "movimenti") setForm({ ...form, a: id });
+      if (!fa.id && vista === "giorno") { setQ(""); setCli(""); if (!+paia) setZeri(true); }
+    }
     return undefined;
   };
 
@@ -301,6 +311,17 @@ export default function MagazzinoTab({ wide }) {
   if (!data) return <div style={{ padding: 20, color: T3, fontFamily: FONT }}>Caricamento…</div>;
 
   const cambiaG = (n) => { if (n) { setG(n); setConta({}); setCorr(null); setMsg(null); } };
+  const bottoneNuovo = <Bt tono={vista === "articoli" ? "pieno" : "vuoto"} onClick={() => { setFa({ c: cli, m: "", r: "", k: "", d: "", e: "", n: "" }); setMsg(null); }}>+ Nuovo articolo</Bt>;
+  const moduloArt = fa && <div style={{ ...card, padding: 14, marginBottom: 12 }}>
+          <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 12 }}>{fa.id ? "Modifica articolo" : "Nuovo articolo"}</div>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(150px, 1fr))`, gap: 10 }}>
+            {[["c", "Cliente"], ["m", "Modello"], ["r", "Referenza"], ["k", "Codice colore"], ["d", "Descrizione"], ["e", "Calzaturificio esterno"]].map(([k, l]) => <label key={k} style={lab}>{l}<input list={k === "c" ? "mag-clienti" : k === "e" ? "mag-esterni" : undefined} value={fa[k] || ""} onChange={(e) => setFa({ ...fa, [k]: e.target.value })} style={{ ...inp, marginTop: 5 }} /></label>)}
+            {!fa.id && vista !== "movimenti" && <label style={lab}>Paia inscatolate il {fd(g)}<input inputMode="numeric" placeholder="Facoltativo" value={fa.n || ""} onChange={(e) => setFa({ ...fa, n: e.target.value })} style={{ ...inp, marginTop: 5 }} /></label>}
+            <datalist id="mag-esterni">{nomiEst.map((c) => <option key={c} value={c} />)}</datalist>
+            <datalist id="mag-clienti">{nomiCli.map((c) => <option key={c} value={c} />)}</datalist>
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 12 }}><Bt disabled={busy} onClick={salvaArt}>Salva articolo</Bt><Bt tono="vuoto" onClick={() => setFa(null)}>Annulla</Bt></div>
+        </div>;
   // Etichetta rossa: toccandola si legge il dubbio e lo si conferma
   const verifica = (a) => a.ver && <button disabled={busy} title={a.ver} onClick={() => { if (window.confirm(`${nome(a)}\n\n${a.ver}\n\nÈ tutto giusto? Con OK tolgo «DA VERIFICARE». Se non è giusto, premi Annulla e correggi l'articolo nella sezione Articoli.`)) scrivi(() => update(ref(db, `${ROOT}/art/${a.id}`), { ver: null }), "Articolo verificato."); }} style={{ background: "#D00000", color: "#fff", border: "none", borderRadius: 6, padding: "2px 7px", fontSize: 11, fontWeight: 800, fontFamily: FONT, cursor: "pointer", whiteSpace: "nowrap" }}>DA VERIFICARE</button>;
   const nomeGr = (x) => <button onClick={() => setAperti({ ...aperti, [x.id]: !aperti[x.id] })} aria-expanded={x.ap} style={{ background: "none", border: "none", padding: "3px 0", minHeight: wide ? 24 : 32, font: "inherit", fontWeight: 800, color: TXT, cursor: "pointer", textAlign: "left" }}>{x.ap ? "▾" : "▸"} Esterno {x.e} <span style={{ fontWeight: 500, color: T2 }}>({x.n} {x.n === 1 ? "modello" : "modelli"})</span></button>;
@@ -331,7 +352,7 @@ export default function MagazzinoTab({ wide }) {
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
         {[["giorno", "Situazione"], ["movimenti", "Movimenti"], ["conteggio", "Conteggio"], ["storico", "Storico"], ["articoli", "Articoli"]].map(([id, l]) => (
-          <Bt key={id} tono={vista === id ? "pieno" : "vuoto"} aria-pressed={vista === id} style={{ flex: wide ? "0 0 auto" : "1 1 30%", padding: wide ? "10px 14px" : "10px 6px" }} onClick={() => { setVista(id); setMsg(null); }}>{l}</Bt>
+          <Bt key={id} tono={vista === id ? "pieno" : "vuoto"} aria-pressed={vista === id} style={{ flex: wide ? "0 0 auto" : "1 1 30%", padding: wide ? "10px 14px" : "10px 6px" }} onClick={() => { setVista(id); setMsg(null); setFa(null); }}>{l}</Bt>
         ))}
       </div>
       {msg && <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 10, fontSize: 14, fontWeight: 600, background: msg.ok ? "#DCFCE7" : "#FEE2E2", color: msg.ok ? GRN : RED }}>{msg.t}</div>}
@@ -342,6 +363,7 @@ export default function MagazzinoTab({ wide }) {
           {numero("Inizio giorno", tot.ini)}{numero("Inscatolate", tot.in)}{numero("Spedite", tot.sp)}{tot.ret !== 0 && numero("Saldi / rettifiche", tot.ret)}{numero("Fine giorno", tot.fine, M)}
         </div>
         {filtri}
+        {fa ? moduloArt : <div style={{ marginBottom: 10 }}>{bottoneNuovo}</div>}
         <div style={{ fontSize: 13, color: T2, marginBottom: 8 }}>Per correggere una giacenza tocca il numero nella colonna Fine e scrivi quello giusto.</div>
         <div style={{ display: "flex", flexDirection: wide ? "row" : "column", gap: 16, alignItems: wide ? "flex-start" : "stretch" }}>
           <div style={{ ...card, flex: 3, minWidth: 0, overflow: "auto", maxHeight: wide ? "68vh" : "none" }}>
@@ -387,6 +409,7 @@ export default function MagazzinoTab({ wide }) {
             </div>
             <span style={lab}>Articolo</span>
             <ScegliArticolo lista={attivi} art={art} value={form.a} onChange={(a) => setForm({ ...form, a })} />
+            {!form.a && <div style={{ marginTop: 8 }}>{fa ? moduloArt : bottoneNuovo}</div>}
             {form.a && calc[form.a] && <div style={{ fontSize: 13, color: T2, marginTop: 6 }}>Giacenza al {fd(g)}: <b>{nf(calc[form.a].fine)}</b> paia</div>}
             <label style={{ ...lab, marginTop: 12 }}>Paia<input value={form.n} onChange={(e) => setForm({ ...form, n: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") salvaMov(); }} inputMode="numeric" placeholder="0" style={{ ...inp, marginTop: 5, fontFamily: MONO, fontWeight: 700 }} /></label>
             <label style={{ ...lab, marginTop: 12 }}>Nota (facoltativa)<input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Es. numero DDT" style={{ ...inp, marginTop: 5 }} /></label>
@@ -451,16 +474,8 @@ export default function MagazzinoTab({ wide }) {
       </>}
 
       {vista === "articoli" && <>
-        {!fa && <Bt onClick={() => { setFa({ c: "", m: "", r: "", k: "", d: "" }); setMsg(null); }}>Nuovo articolo</Bt>}
-        {fa && <div style={{ ...card, padding: 14 }}>
-          <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 12 }}>{fa.id ? "Modifica articolo" : "Nuovo articolo"}</div>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(150px, 1fr))`, gap: 10 }}>
-            {[["c", "Cliente"], ["m", "Modello"], ["r", "Referenza"], ["k", "Codice colore"], ["d", "Descrizione"], ["e", "Calzaturificio esterno"]].map(([k, l]) => <label key={k} style={lab}>{l}<input list={k === "c" ? "mag-clienti" : k === "e" ? "mag-esterni" : undefined} value={fa[k] || ""} onChange={(e) => setFa({ ...fa, [k]: e.target.value })} style={{ ...inp, marginTop: 5 }} /></label>)}
-            <datalist id="mag-esterni">{nomiEst.map((c) => <option key={c} value={c} />)}</datalist>
-            <datalist id="mag-clienti">{nomiCli.map((c) => <option key={c} value={c} />)}</datalist>
-          </div>
-          <div style={{ display: "flex", gap: 8, marginTop: 12 }}><Bt disabled={busy} onClick={salvaArt}>Salva articolo</Bt><Bt tono="vuoto" onClick={() => setFa(null)}>Annulla</Bt></div>
-        </div>}
+        {!fa && bottoneNuovo}
+        {moduloArt}
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca articolo" aria-label="Cerca articolo" style={{ ...inp, margin: "12px 0" }} />
         <div style={card}>{articoli.filter((a) => trova(a, q)).map((a, i, l) => (
           <div key={a.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "3px 14px", borderTop: i === 0 ? "none" : a.c !== l[i - 1].c ? ROSSO : GRIGIO, background: a.on === false ? S1 : "transparent" }}>
