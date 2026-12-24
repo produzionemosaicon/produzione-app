@@ -30,6 +30,7 @@ export default function MagPianoVista({ g, fd, articoli, calc, pia, ultimo, uten
   const cambia = mostra.filter((x) => x.ora !== x.poi);
   const lista = solo ? cambia : mostra;
   const totMag = conPaia.reduce((s, a) => s + a.n, 0), totPoi = mostra.reduce((s, x) => s + x.poi, 0);
+  const sotto = mostra.filter((x) => x.poi > 0 && x.poi > saldoRiga(x.r)); // il saldo del PIANO non deve mai andare sotto zero
   const storto = Object.entries(mano).some(([, v]) => !/^\d+$/.test(v.trim()));
 
   const scrivi = () => provaScrivi(async () => {
@@ -84,11 +85,13 @@ export default function MagPianoVista({ g, fd, articoli, calc, pia, ultimo, uten
       </div>}
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 10 }}>
-        <Bt disabled={busy || !cambia.length || storto || negativi.length > 0} onClick={scrivi}>Scrivi nel PIANO ({cambia.length} righe)</Bt>
+        <Bt disabled={busy || !cambia.length || storto || sotto.length > 0 || negativi.length > 0} onClick={scrivi}>Scrivi nel PIANO ({cambia.length} righe)</Bt>
         {ultimo && <Bt tono="vuoto" disabled={busy} onClick={ripristina}>Rimetti la giacenza di prima</Bt>}
         <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, color: T2 }}><input type="checkbox" checked={solo} onChange={(e) => setSolo(e.target.checked)} /> Solo righe che cambiano</label>
       </div>
       {storto && <div style={{ color: RED, fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Una delle caselle non contiene un numero intero.</div>}
+
+      {sotto.length > 0 && <div role="alert" style={{ color: RED, fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Il saldo andrebbe sotto zero su: {sotto.map((x) => `${x.r.a} ${x.r.bl || ""} (massimo ${nf(Math.max(0, saldoRiga(x.r)))})`).join(", ")}. Riduci la giacenza per poter scrivere.</div>}
 
       <div style={{ ...card, overflow: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
