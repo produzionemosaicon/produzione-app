@@ -940,7 +940,7 @@ export default function App() {
         {tab === "piano" && <PianoTab pia={pia} vers={pvers} wide={wide} />}
         {tab === "rientri" && <RientriTab rie={rie} wide={wide} />}
         {tab === "sblocchi" && <SbloccoTab sbl={sbl} foto={sblFoto} />}
-        {tab === "magazzino" && <MagazzinoTab wide={wide} />}
+        {tab === "magazzino" && <MagazzinoTab wide={wide} pia={pia} />}
         {tab === "saldich" && <SaldiChTab data={sch} />}
         {tab === "verifica" && <VerificaTab pia={pia} sbl={sbl} tg={tg} />}
         {tab === "export" && <ExportTab pia={pia} sbl={sbl} man={man} tg={tg} giac={giac} manCols={MAN_COLS} />}

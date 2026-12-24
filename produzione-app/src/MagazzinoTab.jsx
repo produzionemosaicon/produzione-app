@@ -1,10 +1,12 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { db, ref, get, update, onValue, auth } from "./firebase.js";
+import MagPianoVista from "./MagPianoVista.jsx";
 
 /* ═══ MAGAZZINO: giacenza giornaliera delle scarpe finite ═══
    Database magazzino/
      art/{id}         = { c cliente, m modello, r referenza, k codice colore, d descrizione, on (false = disattivato),
-                          e calzaturificio esterno (stessi e = una riga sola in tabella e stampa), ver dubbio da verificare }
+                          e calzaturificio esterno (stessi e = una riga sola in tabella e stampa), ver dubbio da verificare,
+                          pf / pm abbinamento con il PIANO (vedi magPiano.js) }
      mov/{id}         = { g data AAAA-MM-GG, a id articolo, t tipo, n paia (sempre > 0), note, ts, u utente }
                         tipi: SI saldo iniziale, IN inscatolato, AE arrivo da esterno, SP spedito, RP rettifica in più, RM rettifica in meno
      cont/{data}/{id} = { n paia contate, ts, u }   (id articolo, oppure chiaveGr per il totale di un esterno)
@@ -184,7 +186,7 @@ async function esporta({ g, righe, tot, clienti }) {
 
 const VUOTO = { g: "", a: "", t: "IN", n: "", note: "" };
 
-export default function MagazzinoTab({ wide }) {
+export default function MagazzinoTab({ wide, pia }) {
   const [data, setData] = useState(null);
   const [errLett, setErrLett] = useState("");
   const [vista, setVista] = useState("giorno");
@@ -405,7 +407,7 @@ export default function MagazzinoTab({ wide }) {
         </div>
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-        {[["giorno", "Situazione"], ["movimenti", "Movimenti"], ["conteggio", "Conteggio"], ["storico", "Storico"], ["articoli", "Articoli"]].map(([id, l]) => (
+        {[["giorno", "Situazione"], ["movimenti", "Movimenti"], ["conteggio", "Conteggio"], ["storico", "Storico"], ["articoli", "Articoli"], ["piano", "Porta nel PIANO"]].map(([id, l]) => (
           <Bt key={id} tono={vista === id ? "pieno" : "vuoto"} aria-pressed={vista === id} style={{ flex: wide ? "0 0 auto" : "1 1 30%", padding: wide ? "10px 14px" : "10px 6px" }} onClick={() => { setVista(id); setMsg(null); setFa(null); }}>{l}</Bt>
         ))}
       </div>
@@ -526,6 +528,9 @@ export default function MagazzinoTab({ wide }) {
             </div>); })}
         </div>
       </>}
+
+      {vista === "piano" && <MagPianoVista g={g} fd={fd} articoli={articoli} calc={calc} pia={pia} ultimo={data.pianoUltimo} utente={utente} scriviArt={scrivi} provaScrivi={provaScrivi} busy={busy}
+        nome={nome} nomeCorto={nomeCorto} verifica={verifica} stili={{ th, td, tdl, tdc, card, inp, wide }} Bt={Bt} />}
 
       {vista === "articoli" && <>
         {!fa && bottoneNuovo}
