@@ -10,6 +10,7 @@ import { signOut } from "firebase/auth";
 import { remove, query, orderByKey, startAt } from "firebase/database";
 import SbloccoTab from "./SbloccoTab.jsx";
 import SaldiChTab from "./SaldiChTab.jsx";
+import MagazzinoTab from "./MagazzinoTab.jsx";
 import AlertCard from "./AlertCard.jsx";
 import ExportTab from "./ExportTab.jsx";
 import VerificaTab from "./VerificaTab.jsx";
@@ -36,6 +37,7 @@ const TABS = [
   { id: "analisi",  icon: "M4 20V10M10 20V4M16 20v-7M22 20H2", label: "Analisi" },
   { id: "taglio",   icon: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12", label: "Taglio" },
   { id: "giacenza", icon: "M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8", label: "Giacenza" },
+  { id: "magazzino", icon: "M3 21V9l9-6 9 6v12M7 21v-9h10v9M7 15h10M7 18h10", label: "Magazzino" },
   { id: "manovia",  icon: "M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5", label: "Manovia" },
   { id: "piano",    icon: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 10h16M8 2v4M16 2v4", label: "Piano" },
   { id: "sblocchi",  icon: "M7 11V8a5 5 0 0 1 9.6-2M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zM12 15v2", label: "Sblocchi" },
@@ -938,6 +940,7 @@ export default function App() {
         {tab === "piano" && <PianoTab pia={pia} vers={pvers} wide={wide} />}
         {tab === "rientri" && <RientriTab rie={rie} wide={wide} />}
         {tab === "sblocchi" && <SbloccoTab sbl={sbl} foto={sblFoto} />}
+        {tab === "magazzino" && <MagazzinoTab wide={wide} />}
         {tab === "saldich" && <SaldiChTab data={sch} />}
         {tab === "verifica" && <VerificaTab pia={pia} sbl={sbl} tg={tg} />}
         {tab === "export" && <ExportTab pia={pia} sbl={sbl} man={man} tg={tg} giac={giac} manCols={MAN_COLS} />}
