@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect } from "react";
-import { db, ref, set, update, onValue, auth } from "./firebase.js";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { db, ref, get, update, onValue, auth } from "./firebase.js";
 
 /* ═══ MAGAZZINO: giacenza giornaliera delle scarpe finite ═══
    Database magazzino/
@@ -93,6 +93,14 @@ function calcola(articoli, movs, cont, g) {
   return o;
 }
 const somma = (l) => l.reduce((t, { v }) => ({ ini: t.ini + v.ini, in: t.in + v.in, sp: t.sp + v.sp, ret: t.ret + v.ret, fine: t.fine + v.fine }), { ini: 0, in: 0, sp: 0, ret: 0, fine: 0 });
+
+/* Annulla / Ripeti: le modifiche fatte da questa finestra, dalla più vecchia alla più recente (restano anche se si ricarica la pagina).
+   Passo = { t descrizione, g giorno, ops: [{ p percorso sotto magazzino/, old, nv }] } */
+const HIST_MAX = 50, HIST_KEY = "magazzino-hist";
+const leggiHist = () => { try { const h = JSON.parse(sessionStorage.getItem(HIST_KEY)); return h && Array.isArray(h.u) && Array.isArray(h.r) ? h : { u: [], r: [] }; } catch { return { u: [], r: [] }; } };
+const salvaHist = (h) => { try { sessionStorage.setItem(HIST_KEY, JSON.stringify(h)); } catch { /* resta solo in memoria */ } };
+const valore = (o, p) => p.split("/").reduce((x, k) => x?.[k], o) ?? null;
+const norma = (v) => (v && typeof v === "object" ? JSON.stringify(Object.keys(v).filter((k) => v[k] !== null && v[k] !== undefined).sort().map((k) => [k, norma(v[k])])) : JSON.stringify(v ?? null));
 
 /* Righe da mostrare: cliente, poi i suoi articoli, poi una riga per ogni esterno. A gruppo chiuso restano visibili solo i modelli da verificare */
 const chiaveGr = (a) => `e-${a.c}-${a.e}`.replace(/[^A-Za-z0-9-]/g, "_");
@@ -191,6 +199,7 @@ export default function MagazzinoTab({ wide }) {
   const [conta, setConta] = useState({});
   const [fa, setFa] = useState(null);
   const [aperti, setAperti] = useState({});
+  const [hist, setHist] = useState(leggiHist);
   const [mese, setMese] = useState("");
   const [corr, setCorr] = useState(null); // correzione a mano della giacenza: { id, n }
 
@@ -235,13 +244,53 @@ export default function MagazzinoTab({ wide }) {
   const esito = (x) => (!x.contati ? ["Non verificata", T3] : x.diversi ? [`${x.diversi} con differenza${x.daContare ? `, ${x.daContare} da contare` : ""}`, RED] : x.daContare ? [`${x.daContare} da contare`, "#854D0E"] : ["Verificata", GRN]);
   const delGiorno = movs.filter((x) => x.g === g).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 
-  const scrivi = async (fn, ok) => {
+  const provaScrivi = async (fn, ok) => {
     if (busy) return false;
     setBusy(true); setMsg(null);
-    try { await fn(); setMsg({ ok: true, t: ok }); return true; }
+    try { const t = await fn(); if (t === false) return false; setMsg({ ok: true, t: typeof t === "string" ? t : ok }); return true; }
     catch (e) { setMsg({ ok: false, t: /permission/i.test(e?.code || e?.message || "") ? "Non salvato: accesso al database negato." : "Non salvato: controlla la connessione e riprova." }); return false; }
     finally { setBusy(false); }
   };
+  const memorizza = (h) => { setHist(h); salvaHist(h); };
+  // Ogni modifica passa da qui: mod = { "mov/xyz": valore nuovo o null }. Salva tutto insieme e lo ricorda per Annulla
+  const scrivi = (mod, ok) => {
+    const ops = Object.entries(mod).map(([p, nv]) => ({ p, old: valore(data, p), nv }));
+    return provaScrivi(async () => {
+      await update(ref(db, ROOT), mod);
+      memorizza({ u: [...hist.u, { t: ok, g, ops }].slice(-HIST_MAX), r: [] });
+    }, ok);
+  };
+  const tornaIndietro = (annulla) => {
+    const da = annulla ? hist.u : hist.r, passo = da[da.length - 1];
+    if (!passo) return;
+    provaScrivi(async () => {
+      const ora = (await get(ref(db, ROOT))).val() || {};
+      const mod = Object.fromEntries(passo.ops.map((o) => [o.p, annulla ? o.old : o.nv]));
+      if (passo.ops.some((o) => norma(valore(ora, o.p)) !== norma(annulla ? o.nv : o.old))
+        && !window.confirm(`Qualcun altro ha cambiato lo stesso dato dopo di te. ${annulla ? "Annullo" : "Ripeto"} lo stesso?\n\n${passo.t}`)) return false;
+      // togliere un articolo che nel frattempo ha movimenti o conteggi lascerebbe paia senza articolo
+      const via = passo.ops.filter((o) => /^art\/[^/]+$/.test(o.p) && mod[o.p] === null).map((o) => o.p.slice(4));
+      if (via.some((id) => Object.entries(ora.mov || {}).some(([k, x]) => x.a === id && mod[`mov/${k}`] !== null) || Object.values(ora.cont || {}).some((c) => c[id]))) {
+        window.alert("Non posso togliere l'articolo: nel frattempo sono stati registrati movimenti o conteggi. Puoi disattivarlo nella sezione Articoli."); return false;
+      }
+      await update(ref(db, ROOT), mod);
+      memorizza(annulla ? { u: hist.u.slice(0, -1), r: [...hist.r, passo] } : { u: [...hist.u, passo], r: hist.r.slice(0, -1) });
+      setG(passo.g); setConta({}); setCorr(null); setModId(null); setForm(VUOTO); setFa(null);
+      return `${annulla ? "Annullato" : "Ripetuto"} (${fd(passo.g)}): ${passo.t}`;
+    });
+  };
+  const tasti = useRef(null);
+  tasti.current = tornaIndietro;
+  useEffect(() => {
+    const h = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || "")) return;
+      const k = e.key.toLowerCase(), ripeti = k === "y" || (k === "z" && e.shiftKey);
+      if (k !== "z" && !ripeti) return;
+      e.preventDefault(); tasti.current(!ripeti);
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
 
   const salvaMov = async () => {
     if (!form.a) return setMsg({ t: "Scegli l'articolo." });
@@ -250,28 +299,29 @@ export default function MagazzinoTab({ wide }) {
     const x = { g, a: form.a, t: form.t, n: +form.n, note: form.note.trim().slice(0, 200), ts: vecchio?.ts || Date.now(), u: utente() };
     const min = minimoDa([...movs.filter((m) => m.id !== modId), x], x.a, vecchio && vecchio.g < g ? vecchio.g : g);
     if (min < 0 && !window.confirm(`Con questo movimento la giacenza di ${nome(art[x.a])} scende a ${min} paia. Salvare lo stesso?`)) return undefined;
-    const fatto = await scrivi(() => set(ref(db, `${ROOT}/mov/${modId || newId("m")}`), x), `${TIPI[x.t]}: ${x.n} paia, ${nome(art[x.a])}.`);
+    const fatto = await scrivi({ [`mov/${modId || newId("m")}`]: x }, `${modId ? "Movimento modificato, " : ""}${TIPI[x.t]}: ${x.n} paia, ${nome(art[x.a])}.`);
     if (fatto) { setForm({ ...VUOTO, t: form.t }); setModId(null); }
     return undefined;
   };
   const eliminaMov = (x) => {
     const min = minimoDa(movs.filter((m) => m.id !== x.id), x.a, x.g);
     if (!window.confirm(`Eliminare ${TIPI[x.t].toLowerCase()} di ${x.n} paia, ${nome(art[x.a])}?${min < 0 ? ` La giacenza scenderebbe a ${min}.` : ""}`)) return;
-    scrivi(() => set(ref(db, `${ROOT}/mov/${x.id}`), null), "Movimento eliminato.");
+    scrivi({ [`mov/${x.id}`]: null }, `Movimento eliminato: ${TIPI[x.t].toLowerCase()} ${x.n} paia, ${nome(art[x.a])}.`);
     if (modId === x.id) { setModId(null); setForm(VUOTO); }
   };
   const modifica = (x) => { setModId(x.id); setForm({ a: x.a, t: x.t, n: String(x.n), note: x.note || "" }); setVista("movimenti"); setMsg(null); setFa(null); window.scrollTo?.(0, 0); };
 
   const salvaConta = (id) => {
     const t = conta[id]; if (t === undefined) return;
+    if (t.trim() === String(contG?.[id]?.n ?? "")) { setConta((o) => { const n = { ...o }; delete n[id]; return n; }); return; }
     if (t.trim() !== "" && !interoOk(t, 0)) { setMsg({ t: "Il conteggio deve essere un numero intero." }); return; }
-    scrivi(() => set(ref(db, `${ROOT}/cont/${g}/${id}`), t.trim() === "" ? null : { n: +t, ts: Date.now(), u: utente() }), "Conteggio salvato.")
+    scrivi({ [`cont/${g}/${id}`]: t.trim() === "" ? null : { n: +t, ts: Date.now(), u: utente() } }, `Conteggio ${t.trim() === "" ? "tolto" : "salvato"}: ${art[id] ? nome(art[id]) : `esterno ${lista.find((x) => x.id === id)?.e || ""}`}${t.trim() === "" ? "" : `, ${+t} paia`}.`)
       .then((ok) => { if (ok) setConta((o) => { const n = { ...o }; delete n[id]; return n; }); });
   };
   const rettifica = (a, v) => {
     const diff = v.cont - v.fine;
     if (!window.confirm(`Creare una rettifica di ${diff > 0 ? "+" : ""}${diff} paia per ${nome(a)}? La giacenza del ${fd(g)} diventa ${v.cont}.`)) return;
-    scrivi(() => set(ref(db, `${ROOT}/mov/${newId("m")}`), { g, a: a.id, t: diff > 0 ? "RP" : "RM", n: Math.abs(diff), note: "Da conteggio fisico", ts: Date.now(), u: utente() }), "Rettifica registrata.");
+    scrivi({ [`mov/${newId("m")}`]: { g, a: a.id, t: diff > 0 ? "RP" : "RM", n: Math.abs(diff), note: "Da conteggio fisico", ts: Date.now(), u: utente() } }, `Rettifica registrata: ${diff > 0 ? "+" : ""}${diff} paia, ${nome(a)}.`);
   };
 
   // Correzione a mano: una sola rettifica per articolo e giorno (id cm-...), che si aggiorna se si corregge di nuovo
@@ -283,7 +333,7 @@ export default function MagazzinoTab({ wide }) {
     const x = n === 0 ? null : { g, a: a.id, t: n > 0 ? "RP" : "RM", n: Math.abs(n), note: "Correzione manuale", ts: Date.now(), u: utente() };
     const min = minimoDa([...movs.filter((m) => m.id !== id), ...(x ? [x] : [])], a.id, g);
     if (min < 0 && !window.confirm(`Con questa correzione la giacenza di ${nome(a)} scende a ${min} paia in un giorno successivo. Salvare lo stesso?`)) return undefined;
-    const ok = await scrivi(() => set(ref(db, `${ROOT}/mov/${id}`), x), `Giacenza corretta: ${nome(a)}, da ${nf(v.fine)} a ${nf(+corr.n)} paia al ${fd(g)}.`);
+    const ok = await scrivi({ [`mov/${id}`]: x }, `Giacenza corretta: ${nome(a)}, da ${nf(v.fine)} a ${nf(+corr.n)} paia al ${fd(g)}.`);
     if (ok) setCorr(null);
     return undefined;
   };
@@ -297,8 +347,8 @@ export default function MagazzinoTab({ wide }) {
     const id = fa.id || newId("a");
     const nuovo = { [`art/${id}`]: { ...x, on: true } };
     if (+paia) nuovo[`mov/${newId("m")}`] = { g, a: id, t: "IN", n: +paia, note: "Articolo nuovo", ts: Date.now(), u: utente() };
-    const ok = await scrivi(() => (fa.id ? update(ref(db, `${ROOT}/art/${id}`), x) : update(ref(db, ROOT), nuovo)),
-      fa.id ? "Articolo salvato." : `Articolo aggiunto: ${nome(x)}${+paia ? `, ${nf(+paia)} paia inscatolate il ${fd(g)}` : ""}.`);
+    const ok = await scrivi(fa.id ? Object.fromEntries(Object.entries(x).map(([k, v]) => [`art/${id}/${k}`, v])) : nuovo,
+      fa.id ? `Articolo modificato: ${nome(x)}.` : `Articolo aggiunto: ${nome(x)}${+paia ? `, ${nf(+paia)} paia inscatolate il ${fd(g)}` : ""}.`);
     if (ok) {
       setFa(null);
       if (!fa.id && vista === "movimenti") setForm({ ...form, a: id });
@@ -323,7 +373,7 @@ export default function MagazzinoTab({ wide }) {
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}><Bt disabled={busy} onClick={salvaArt}>Salva articolo</Bt><Bt tono="vuoto" onClick={() => setFa(null)}>Annulla</Bt></div>
         </div>;
   // Etichetta rossa: toccandola si legge il dubbio e lo si conferma
-  const verifica = (a) => a.ver && <button disabled={busy} title={a.ver} onClick={() => { if (window.confirm(`${nome(a)}\n\n${a.ver}\n\nÈ tutto giusto? Con OK tolgo «DA VERIFICARE». Se non è giusto, premi Annulla e correggi l'articolo nella sezione Articoli.`)) scrivi(() => update(ref(db, `${ROOT}/art/${a.id}`), { ver: null }), "Articolo verificato."); }} style={{ background: "#D00000", color: "#fff", border: "none", borderRadius: 6, padding: "2px 7px", fontSize: 11, fontWeight: 800, fontFamily: FONT, cursor: "pointer", whiteSpace: "nowrap" }}>DA VERIFICARE</button>;
+  const verifica = (a) => a.ver && <button disabled={busy} title={a.ver} onClick={() => { if (window.confirm(`${nome(a)}\n\n${a.ver}\n\nÈ tutto giusto? Con OK tolgo «DA VERIFICARE». Se non è giusto, premi Annulla e correggi l'articolo nella sezione Articoli.`)) scrivi({ [`art/${a.id}/ver`]: null }, `Articolo verificato: ${nome(a)}.`); }} style={{ background: "#D00000", color: "#fff", border: "none", borderRadius: 6, padding: "2px 7px", fontSize: 11, fontWeight: 800, fontFamily: FONT, cursor: "pointer", whiteSpace: "nowrap" }}>DA VERIFICARE</button>;
   const nomeGr = (x) => <button onClick={() => setAperti({ ...aperti, [x.id]: !aperti[x.id] })} aria-expanded={x.ap} style={{ background: "none", border: "none", padding: "3px 0", minHeight: wide ? 24 : 32, font: "inherit", fontWeight: 800, color: TXT, cursor: "pointer", textAlign: "left" }}>{x.ap ? "▾" : "▸"} Esterno {x.e} <span style={{ fontWeight: 500, color: T2 }}>({x.n} {x.n === 1 ? "modello" : "modelli"})</span></button>;
   const casella = (id, val, l) => <input inputMode="numeric" aria-label={`Paia contate ${l}`} value={conta[id] ?? (val ?? "")} onChange={(e) => setConta({ ...conta, [id]: e.target.value })} onBlur={() => salvaConta(id)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} style={{ ...inp, width: wide ? 110 : 84, padding: wide ? "2px 6px" : "6px", borderRadius: 8, textAlign: "right", fontFamily: MONO }} />;
   const cellaNome = (x) => <div style={{ fontWeight: 600, color: x.a.ver ? "#D00000" : TXT }}>{nomeCorto(x.a)} {verifica(x.a)}</div>;
@@ -343,6 +393,10 @@ export default function MagazzinoTab({ wide }) {
     <div style={{ fontFamily: FONT, color: TXT, maxWidth: wide ? 1400 : "none", padding: wide ? "0 4px" : 0 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 12 }}>
         <div style={{ fontSize: 18, fontWeight: 900, flex: "1 1 160px" }}>Magazzino</div>
+        <div style={{ display: "flex", gap: 6 }}>
+          <Bt tono="vuoto" disabled={!hist.u.length || busy} title={hist.u.length ? `Ctrl+Z. Annulla: ${hist.u[hist.u.length - 1].t}` : "Niente da annullare"} onClick={() => tornaIndietro(true)}>↶ Annulla{hist.u.length ? ` (${hist.u.length})` : ""}</Bt>
+          <Bt tono="vuoto" disabled={!hist.r.length || busy} title={hist.r.length ? `Ctrl+Y. Ripeti: ${hist.r[hist.r.length - 1].t}` : "Niente da ripetere"} onClick={() => tornaIndietro(false)}>↷ Ripeti{hist.r.length ? ` (${hist.r.length})` : ""}</Bt>
+        </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <Bt tono="vuoto" aria-label="Giorno prima" onClick={() => cambiaG(sposta(g, -1))}>‹</Bt>
           <input type="date" value={g} onChange={(e) => cambiaG(e.target.value)} aria-label="Data" style={{ ...inp, width: 160, padding: "9px 10px" }} />
@@ -481,7 +535,7 @@ export default function MagazzinoTab({ wide }) {
           <div key={a.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "3px 14px", borderTop: i === 0 ? "none" : a.c !== l[i - 1].c ? ROSSO : GRIGIO, background: a.on === false ? S1 : "transparent" }}>
             <div style={{ flex: "1 1 120px", minWidth: 0, fontSize: 13, fontWeight: 600, color: a.on === false ? T3 : TXT }}>{nome(a)}{a.e && <span style={{ color: T3 }}> (esterno {a.e})</span>}{a.on === false && " (disattivato)"} {verifica(a)}</div>
             <Bt tono="vuoto" style={basso} onClick={() => { setFa({ c: "", m: "", r: "", k: "", d: "", ...a }); setMsg(null); window.scrollTo?.(0, 0); }}>Modifica</Bt>
-            <Bt tono="vuoto" style={basso} disabled={busy} onClick={() => scrivi(() => update(ref(db, `${ROOT}/art/${a.id}`), { on: a.on === false }), a.on === false ? "Articolo riattivato." : "Articolo disattivato.")}>{a.on === false ? "Riattiva" : "Disattiva"}</Bt>
+            <Bt tono="vuoto" style={basso} disabled={busy} onClick={() => scrivi({ [`art/${a.id}/on`]: a.on === false }, `${a.on === false ? "Articolo riattivato" : "Articolo disattivato"}: ${nome(a)}.`)}>{a.on === false ? "Riattiva" : "Disattiva"}</Bt>
           </div>))}</div>
       </>}
     </div>
