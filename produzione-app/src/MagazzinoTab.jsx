@@ -6,7 +6,7 @@ import { db, ref, get, update, onValue, auth } from "./firebase.js";
      art/{id}         = { c cliente, m modello, r referenza, k codice colore, d descrizione, on (false = disattivato),
                           e calzaturificio esterno (stessi e = una riga sola in tabella e stampa), ver dubbio da verificare }
      mov/{id}         = { g data AAAA-MM-GG, a id articolo, t tipo, n paia (sempre > 0), note, ts, u utente }
-                        tipi: SI saldo iniziale, IN inscatolato, SP spedito, RP rettifica in più, RM rettifica in meno
+                        tipi: SI saldo iniziale, IN inscatolato, AE arrivo da esterno, SP spedito, RP rettifica in più, RM rettifica in meno
      cont/{data}/{id} = { n paia contate, ts, u }   (id articolo, oppure chiaveGr per il totale di un esterno)
    Giacenza fine giorno = somma di tutti i movimenti fino a quel giorno compreso.
    L'id articolo non cambia mai: servirà per abbinare gli articoli alle righe del PIANO.                     */
@@ -15,7 +15,7 @@ const M = "#2F5BFF", ML = "#EEF3FF", S0 = "#fff", S1 = "#F8FAFC", BRD = "#E2E8F0
 const TXT = "#0B1220", T2 = "#475569", T3 = "#64748B", RED = "#C53030", GRN = "#166534";
 const FONT = "'Inter', sans-serif", MONO = "'JetBrains Mono', monospace";
 const ROOT = "magazzino";
-const TIPI = { IN: "Inscatolato", SP: "Spedito", RP: "Rettifica in più", RM: "Rettifica in meno", SI: "Saldo iniziale" };
+const TIPI = { IN: "Inscatolato", AE: "Arrivo da esterno", SP: "Spedito", RP: "Rettifica in più", RM: "Rettifica in meno", SI: "Saldo iniziale" };
 const segno = (t) => (t === "SP" || t === "RM" ? -1 : 1);
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const oggi = () => iso(new Date());
@@ -84,15 +84,15 @@ function ScegliArticolo({ lista, value, onChange, art }) {
 /* Situazione di ogni articolo in un giorno */
 function calcola(articoli, movs, cont, g) {
   const o = {};
-  articoli.forEach((a) => { const c = cont?.[a.id]; o[a.id] = { ini: 0, in: 0, sp: 0, ret: 0, fine: 0, cont: c ? c.n : null }; });
+  articoli.forEach((a) => { const c = cont?.[a.id]; o[a.id] = { ini: 0, in: 0, ar: 0, sp: 0, ret: 0, fine: 0, cont: c ? c.n : null }; });
   movs.forEach((x) => {
     const v = o[x.a]; if (!v || x.g > g) return;
     const n = segno(x.t) * x.n; v.fine += n;
-    if (x.g < g) v.ini += n; else if (x.t === "IN") v.in += x.n; else if (x.t === "SP") v.sp += x.n; else v.ret += n;
+    if (x.g < g) v.ini += n; else if (x.t === "IN") v.in += x.n; else if (x.t === "AE") v.ar += x.n; else if (x.t === "SP") v.sp += x.n; else v.ret += n;
   });
   return o;
 }
-const somma = (l) => l.reduce((t, { v }) => ({ ini: t.ini + v.ini, in: t.in + v.in, sp: t.sp + v.sp, ret: t.ret + v.ret, fine: t.fine + v.fine }), { ini: 0, in: 0, sp: 0, ret: 0, fine: 0 });
+const somma = (l) => l.reduce((t, { v }) => ({ ini: t.ini + v.ini, in: t.in + v.in, ar: t.ar + v.ar, sp: t.sp + v.sp, ret: t.ret + v.ret, fine: t.fine + v.fine }), { ini: 0, in: 0, ar: 0, sp: 0, ret: 0, fine: 0 });
 
 /* Annulla / Ripeti: le modifiche fatte da questa finestra, dalla più vecchia alla più recente (restano anche se si ricarica la pagina).
    Passo = { t descrizione, g giorno, ops: [{ p percorso sotto magazzino/, old, nv }] } */
@@ -171,12 +171,12 @@ async function esporta({ g, righe, tot, clienti }) {
     ws.addRow(totali).font = { bold: true };
     larg.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
   };
-  foglio("Giacenza", ["Cliente", "Esterno", "Modello", "Referenza", "Colore", "Descrizione", "Inizio giorno", "Inscatolate", "Spedite", "Saldi / rettifiche", "Fine giorno", "Conteggio fisico", "Differenza", "Da verificare"],
-    righe.map(({ a, v }) => [a.c, a.e || null, a.m, a.r, a.k, a.d, v.ini, v.in, v.sp, v.ret, v.fine, v.cont, v.cont === null ? null : v.cont - v.fine, a.ver || null]),
-    ["TOTALE", null, null, null, null, null, tot.ini, tot.in, tot.sp, tot.ret, tot.fine], [20, 13, 16, 14, 10, 20, 10, 11, 10, 12, 10, 11, 11, 40]);
-  foglio("Per cliente", ["Cliente", "Articoli", "Inizio giorno", "Inscatolate", "Spedite", "Saldi / rettifiche", "Fine giorno"],
-    clienti.map((c) => [c.c, c.art, c.ini, c.in, c.sp, c.ret, c.fine]),
-    ["TOTALE", clienti.reduce((s, c) => s + c.art, 0), tot.ini, tot.in, tot.sp, tot.ret, tot.fine], [22, 10, 12, 12, 10, 12, 12]);
+  foglio("Giacenza", ["Cliente", "Esterno", "Modello", "Referenza", "Colore", "Descrizione", "Inizio giorno", "Inscatolate", "Arrivi da esterni", "Spedite", "Saldi / rettifiche", "Fine giorno", "Conteggio fisico", "Differenza", "Da verificare"],
+    righe.map(({ a, v }) => [a.c, a.e || null, a.m, a.r, a.k, a.d, v.ini, v.in, v.ar, v.sp, v.ret, v.fine, v.cont, v.cont === null ? null : v.cont - v.fine, a.ver || null]),
+    ["TOTALE", null, null, null, null, null, tot.ini, tot.in, tot.ar, tot.sp, tot.ret, tot.fine], [20, 13, 16, 14, 10, 20, 10, 11, 11, 10, 12, 10, 11, 11, 40]);
+  foglio("Per cliente", ["Cliente", "Articoli", "Inizio giorno", "Inscatolate", "Arrivi da esterni", "Spedite", "Saldi / rettifiche", "Fine giorno"],
+    clienti.map((c) => [c.c, c.art, c.ini, c.in, c.ar, c.sp, c.ret, c.fine]),
+    ["TOTALE", clienti.reduce((s, c) => s + c.art, 0), tot.ini, tot.in, tot.ar, tot.sp, tot.ret, tot.fine], [22, 10, 12, 12, 12, 10, 12, 12]);
   const url = URL.createObjectURL(new Blob([await wb.xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const a = document.createElement("a"); a.href = url; a.download = `Giacenza_magazzino_${g}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -214,7 +214,7 @@ export default function MagazzinoTab({ wide }) {
 
   const calc = useMemo(() => calcola(articoli, movs, data?.cont?.[g], g), [articoli, movs, data, g]);
 
-  const mosso = (v) => v.ini || v.in || v.sp || v.ret || v.fine || v.cont !== null;
+  const mosso = (v) => v.ini || v.in || v.ar || v.sp || v.ret || v.fine || v.cont !== null;
   const tutte = articoli.map((a) => ({ a, v: calc[a.id] }));
   const righe = tutte.filter(({ a, v }) => (!cli || a.c === cli) && trova(a, q) && (mosso(v) || (zeri && a.on !== false)));
   const tot = somma(righe);
@@ -346,9 +346,9 @@ export default function MagazzinoTab({ wide }) {
     if (paia && !interoOk(paia, 0)) return setMsg({ t: "Le paia devono essere un numero intero." });
     const id = fa.id || newId("a");
     const nuovo = { [`art/${id}`]: { ...x, on: true } };
-    if (+paia) nuovo[`mov/${newId("m")}`] = { g, a: id, t: "IN", n: +paia, note: "Articolo nuovo", ts: Date.now(), u: utente() };
+    if (+paia) nuovo[`mov/${newId("m")}`] = { g, a: id, t: x.e ? "AE" : "IN", n: +paia, note: "Articolo nuovo", ts: Date.now(), u: utente() };
     const ok = await scrivi(fa.id ? Object.fromEntries(Object.entries(x).map(([k, v]) => [`art/${id}/${k}`, v])) : nuovo,
-      fa.id ? `Articolo modificato: ${nome(x)}.` : `Articolo aggiunto: ${nome(x)}${+paia ? `, ${nf(+paia)} paia inscatolate il ${fd(g)}` : ""}.`);
+      fa.id ? `Articolo modificato: ${nome(x)}.` : `Articolo aggiunto: ${nome(x)}${+paia ? `, ${nf(+paia)} paia ${x.e ? "arrivate" : "inscatolate"} il ${fd(g)}` : ""}.`);
     if (ok) {
       setFa(null);
       if (!fa.id && vista === "movimenti") setForm({ ...form, a: id });
@@ -366,7 +366,7 @@ export default function MagazzinoTab({ wide }) {
           <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 12 }}>{fa.id ? "Modifica articolo" : "Nuovo articolo"}</div>
           <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(150px, 1fr))`, gap: 10 }}>
             {[["c", "Cliente"], ["m", "Modello"], ["r", "Referenza"], ["k", "Codice colore"], ["d", "Descrizione"], ["e", "Calzaturificio esterno"]].map(([k, l]) => <label key={k} style={lab}>{l}<input list={k === "c" ? "mag-clienti" : k === "e" ? "mag-esterni" : undefined} value={fa[k] || ""} onChange={(e) => setFa({ ...fa, [k]: e.target.value })} style={{ ...inp, marginTop: 5 }} /></label>)}
-            {!fa.id && vista !== "movimenti" && <label style={lab}>Paia inscatolate il {fd(g)}<input inputMode="numeric" placeholder="Facoltativo" value={fa.n || ""} onChange={(e) => setFa({ ...fa, n: e.target.value })} style={{ ...inp, marginTop: 5 }} /></label>}
+            {!fa.id && vista !== "movimenti" && <label style={lab}>Paia {(fa.e || "").trim() ? "arrivate" : "inscatolate"} il {fd(g)}<input inputMode="numeric" placeholder="Facoltativo" value={fa.n || ""} onChange={(e) => setFa({ ...fa, n: e.target.value })} style={{ ...inp, marginTop: 5 }} /></label>}
             <datalist id="mag-esterni">{nomiEst.map((c) => <option key={c} value={c} />)}</datalist>
             <datalist id="mag-clienti">{nomiCli.map((c) => <option key={c} value={c} />)}</datalist>
           </div>
@@ -414,7 +414,7 @@ export default function MagazzinoTab({ wide }) {
 
       {vista === "giorno" && <>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          {numero("Inizio giorno", tot.ini)}{numero("Inscatolate", tot.in)}{numero("Spedite", tot.sp)}{tot.ret !== 0 && numero("Saldi / rettifiche", tot.ret)}{numero("Fine giorno", tot.fine, M)}
+          {numero("Inizio giorno", tot.ini)}{numero("Inscatolate", tot.in)}{numero("Arrivi da esterni", tot.ar)}{numero("Spedite", tot.sp)}{tot.ret !== 0 && numero("Saldi / rettifiche", tot.ret)}{numero("Fine giorno", tot.fine, M)}
         </div>
         {filtri}
         {fa ? moduloArt : <div style={{ marginBottom: 10 }}>{bottoneNuovo}</div>}
@@ -422,18 +422,18 @@ export default function MagazzinoTab({ wide }) {
         <div style={{ display: "flex", flexDirection: wide ? "row" : "column", gap: 16, alignItems: wide ? "flex-start" : "stretch" }}>
           <div style={{ ...card, flex: 3, minWidth: 0, overflow: "auto", maxHeight: wide ? "68vh" : "none" }}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead><tr><th style={{ ...th, textAlign: "left" }}>Articolo</th><th style={th}>Inizio</th><th style={th}>Inscat.</th><th style={th}>Spedite</th>{wide && <th style={th}>Saldi / rett.</th>}<th style={th}>Fine</th></tr></thead>
+              <thead><tr><th style={{ ...th, textAlign: "left" }}>Articolo</th><th style={th}>Inizio</th><th style={th}>Inscat.</th>{wide && <th style={th}>Arrivi est.</th>}<th style={th}>Spedite</th>{wide && <th style={th}>Saldi / rett.</th>}<th style={th}>Fine</th></tr></thead>
               <tbody>
-                {righe.length === 0 && <tr><td colSpan={6} style={{ ...tdl, color: T3, padding: 14 }}>Nessun articolo da mostrare.</td></tr>}
+                {righe.length === 0 && <tr><td colSpan={7} style={{ ...tdl, color: T3, padding: 14 }}>Nessun articolo da mostrare.</td></tr>}
                 {lista.map((x) => { const { a, v } = x; return x.tipo !== "art" ? (() => { const t = x.t, st = x.tipo === "cli" ? tdc : { ...td, fontWeight: 800 }; return (
-                  <tr key={x.id}><td style={{ ...st, textAlign: "left", fontFamily: FONT, paddingLeft: x.tipo === "cli" ? 6 : 14 }}>{x.tipo === "cli" ? x.c : nomeGr(x)}</td><td style={st}>{nf(t.ini)}</td><td style={st}>{t.in ? nf(t.in) : "–"}</td><td style={st}>{t.sp ? nf(t.sp) : "–"}</td>{wide && <td style={st}>{t.ret ? nf(t.ret) : "–"}</td>}<td style={{ ...st, paddingRight: 13 }}>{nf(t.fine)}</td></tr>); })() : (
+                  <tr key={x.id}><td style={{ ...st, textAlign: "left", fontFamily: FONT, paddingLeft: x.tipo === "cli" ? 6 : 14 }}>{x.tipo === "cli" ? x.c : nomeGr(x)}{!wide && t.ar > 0 && <div style={{ fontSize: 11, fontWeight: 600, color: GRN }}>+{nf(t.ar)} arrivate</div>}</td><td style={st}>{nf(t.ini)}</td><td style={st}>{t.in ? nf(t.in) : "–"}</td>{wide && <td style={st}>{t.ar ? nf(t.ar) : "–"}</td>}<td style={st}>{t.sp ? nf(t.sp) : "–"}</td>{wide && <td style={st}>{t.ret ? nf(t.ret) : "–"}</td>}<td style={{ ...st, paddingRight: 13 }}>{nf(t.fine)}</td></tr>); })() : (
                   <tr key={x.id}>
-                    <td style={{ ...tdl, paddingLeft: x.sub ? 32 : 14 }}>{cellaNome(x)}
+                    <td style={{ ...tdl, paddingLeft: x.sub ? 32 : 14 }}>{cellaNome(x)}{!wide && v.ar > 0 && <div style={{ fontSize: 11, color: GRN }}>+{nf(v.ar)} arrivate</div>}
                       {corr?.id === a.id && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", margin: "6px 0" }}>
                         <input autoFocus inputMode="numeric" aria-label={`Giacenza giusta ${nome(a)}`} value={corr.n} onFocus={(e) => e.target.select()} onChange={(e) => setCorr({ id: a.id, n: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") salvaCorr(a, v); if (e.key === "Escape") setCorr(null); }} style={{ ...inp, width: 84, padding: "8px 6px", textAlign: "right", fontFamily: MONO }} />
                         <Bt disabled={busy} onClick={() => salvaCorr(a, v)}>Salva</Bt><Bt tono="vuoto" onClick={() => setCorr(null)}>Annulla</Bt>
                       </div>}</td>
-                    <td style={td}>{nf(v.ini)}</td><td style={{ ...td, color: v.in ? GRN : T3 }}>{v.in ? nf(v.in) : "–"}</td><td style={{ ...td, color: v.sp ? RED : T3 }}>{v.sp ? nf(v.sp) : "–"}</td>
+                    <td style={td}>{nf(v.ini)}</td><td style={{ ...td, color: v.in ? GRN : T3 }}>{v.in ? nf(v.in) : "–"}</td>{wide && <td style={{ ...td, color: v.ar ? GRN : T3 }}>{v.ar ? nf(v.ar) : "–"}</td>}<td style={{ ...td, color: v.sp ? RED : T3 }}>{v.sp ? nf(v.sp) : "–"}</td>
                     {wide && <td style={{ ...td, color: v.ret ? TXT : T3 }}>{v.ret ? nf(v.ret) : "–"}</td>}
                     <td style={td}><button onClick={() => { setCorr({ id: a.id, n: String(v.fine) }); setMsg(null); }} aria-label={`Correggi giacenza ${nome(a)}`} title="Correggi la giacenza" style={{ minWidth: 44, minHeight: wide ? 24 : 32, padding: "1px 6px", border: `1px solid ${BRD2}`, borderRadius: 8, background: S0, fontFamily: MONO, fontSize: 13, fontWeight: 800, color: v.fine < 0 ? RED : TXT, cursor: "pointer" }}>{nf(v.fine)}</button></td>
                   </tr>
@@ -466,7 +466,7 @@ export default function MagazzinoTab({ wide }) {
             {!form.a && <div style={{ marginTop: 8 }}>{fa ? moduloArt : bottoneNuovo}</div>}
             {form.a && calc[form.a] && <div style={{ fontSize: 13, color: T2, marginTop: 6 }}>Giacenza al {fd(g)}: <b>{nf(calc[form.a].fine)}</b> paia</div>}
             <label style={{ ...lab, marginTop: 12 }}>Paia<input value={form.n} onChange={(e) => setForm({ ...form, n: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") salvaMov(); }} inputMode="numeric" placeholder="0" style={{ ...inp, marginTop: 5, fontFamily: MONO, fontWeight: 700 }} /></label>
-            <label style={{ ...lab, marginTop: 12 }}>Nota (facoltativa)<input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Es. numero DDT" style={{ ...inp, marginTop: 5 }} /></label>
+            <label style={{ ...lab, marginTop: 12 }}>Nota (facoltativa)<input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder={form.t === "AE" ? "Numero DDT e data" : "Es. numero DDT"} style={{ ...inp, marginTop: 5 }} /></label>
             <Bt style={{ width: "100%", marginTop: 14 }} disabled={busy} onClick={salvaMov}>{busy ? "Salvataggio…" : modId ? "Salva modifica" : "Registra"}</Bt>
             {modId && <Bt tono="vuoto" style={{ width: "100%", marginTop: 8 }} onClick={() => { setModId(null); setForm(VUOTO); }}>Annulla modifica</Bt>}
           </div>
@@ -518,7 +518,7 @@ export default function MagazzinoTab({ wide }) {
                 <div style={{ fontSize: 12, fontWeight: 600, color: c }}>{t}</div>
               </div>
               <div style={{ flex: "2 1 220px", fontSize: 13, color: T2 }}>
-                Inscatolate <b>{nf(x.t.in)}</b>, spedite <b>{nf(x.t.sp)}</b>{x.t.ret !== 0 && <>, saldi / rettifiche <b>{nf(x.t.ret)}</b></>}
+                Inscatolate <b>{nf(x.t.in)}</b>{x.t.ar > 0 && <>, arrivi da esterni <b>{nf(x.t.ar)}</b></>}, spedite <b>{nf(x.t.sp)}</b>{x.t.ret !== 0 && <>, saldi / rettifiche <b>{nf(x.t.ret)}</b></>}
               </div>
               <div style={{ fontFamily: MONO, fontSize: 18, fontWeight: 800, minWidth: 80, textAlign: "right" }}>{nf(x.t.fine)}</div>
               <Bt tono="vuoto" onClick={() => { cambiaG(x.d); setCli(""); setQ(""); setVista("giorno"); }}>Apri</Bt>
