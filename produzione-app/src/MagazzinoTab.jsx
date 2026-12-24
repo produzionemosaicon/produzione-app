@@ -105,15 +105,15 @@ function stampa({ g, righe, filtro }) {
   const html = `<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Giacenza magazzino ${fd(g).replace(/\//g, "-")}</title><style>
     @page { size: A4 portrait; margin: 10mm }
     body { font: 11pt Arial, sans-serif; color: #000; margin: 0 } h1 { font-size: 16pt; margin: 0 0 2mm } p { margin: 0 0 4mm }
-    table { width: 100%; border-collapse: collapse; table-layout: fixed } thead { display: table-header-group } tr { break-inside: avoid }
-    th, td { border: 1px solid #555; padding: 1mm 2mm; text-align: left; overflow-wrap: anywhere } th { font-size: 9.5pt; background: #e6e6e6 }
-    .n { text-align: right; font-weight: bold } .cli td { background: #f0f0f0; font-weight: bold; break-after: avoid } .art { padding-left: 5mm }
+    table { width: calc(100% - 2px); border-collapse: collapse; table-layout: fixed } thead { display: table-header-group } tr { break-inside: avoid }
+    th, td { border: 1px solid #c4c4c4; padding: 0.35mm 2mm; line-height: 1.15; text-align: left; overflow-wrap: anywhere } th { font-size: 9.5pt; background: #e6e6e6 }
+    .n { text-align: right; font-weight: bold } .cli { break-after: avoid } .cli td { background: #f5f5f5; font-weight: bold; border-top: 2px solid #d00000 } tbody tr:last-child td { border-bottom: 2px solid #d00000 } .art { padding-left: 5mm }
     .v td { height: 5mm } .firma { margin-top: 6mm; display: flex; gap: 15mm; break-inside: avoid } .firma div { flex: 1; border-bottom: 1px solid #000; padding-bottom: 6mm }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact }
   </style></head><body><h1>Giacenza magazzino del ${fd(g)}</h1><p>Fine giornata: <b>${nf(somma(l).fine)} paia</b>, ${l.length} articoli${filtro ? `. Solo: ${e(filtro)}` : ""}</p>
   <table><colgroup><col style="width:39%"><col style="width:11%"><col style="width:24%"><col style="width:10%"><col style="width:16%"></colgroup>
   <thead><tr><th>Articolo</th><th>Giacenza</th><th>Contate</th><th>Diff.</th><th>Note</th></tr></thead>
-  <tbody>${corpo}<tr class="cli"><td>Trovati in magazzino ma non in elenco</td><td></td><td></td><td></td><td></td></tr>${'<tr class="v"><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(3)}</tbody></table>
+  <tbody>${corpo}<tr class="cli"><td>Trovati ma non in elenco</td><td></td><td></td><td></td><td></td></tr>${'<tr class="v"><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(3)}</tbody></table>
   <div class="firma"><div>Verificato da</div><div>Data e ora</div></div></body></html>`;
   document.getElementById("mag-stampa")?.remove();
   const f = document.createElement("iframe");
