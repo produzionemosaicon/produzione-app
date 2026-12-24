@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, Fragment } from "react";
 import { db, ref, set, update, onValue, auth } from "./firebase.js";
 
 /* ═══ MAGAZZINO: giacenza giornaliera delle scarpe finite ═══
@@ -43,9 +43,11 @@ function minimoDa(movs, a, g) {
 }
 
 const inp = { width: "100%", boxSizing: "border-box", border: `1px solid ${BRD2}`, borderRadius: 10, padding: "11px 12px", fontSize: 16, fontFamily: FONT, color: TXT, background: S0 };
+const ROSSO = "2px solid #D00000", GRIGIO = "1px solid #DDE1E7";
 const th = { background: "#EEF2F8", color: TXT, fontSize: 11, fontWeight: 800, padding: "8px 6px", borderBottom: `2px solid ${BRD2}`, textAlign: "right", position: "sticky", top: 0, zIndex: 2 };
-const td = { padding: "7px 6px", borderBottom: `1px solid ${BRD}`, fontSize: 13, color: TXT, textAlign: "right", fontFamily: MONO };
+const td = { padding: "2px 6px", borderBottom: GRIGIO, fontSize: 13, lineHeight: 1.25, color: TXT, textAlign: "right", fontFamily: MONO };
 const tdl = { ...td, textAlign: "left", fontFamily: FONT };
+const tdc = { ...td, borderTop: ROSSO, background: "#F5F6F8", fontWeight: 800, padding: "4px 6px" }; // riga del cliente
 const card = { background: S0, border: `1px solid ${BRD}`, borderRadius: 12 };
 const lab = { display: "block", fontSize: 12, fontWeight: 700, color: T2, marginBottom: 5 };
 
@@ -268,6 +270,7 @@ export default function MagazzinoTab({ wide }) {
   if (!data) return <div style={{ padding: 20, color: T3, fontFamily: FONT }}>Caricamento…</div>;
 
   const cambiaG = (n) => { if (n) { setG(n); setConta({}); setCorr(null); setMsg(null); } };
+  const basso = { padding: "2px 10px", minHeight: wide ? 26 : 34, fontSize: 13, borderRadius: 8 };
   const numero = (t, v, c = TXT) => <div style={{ ...card, padding: "10px 12px", flex: "1 1 120px" }}><div style={{ fontSize: 12, color: T2, fontWeight: 600 }}>{t}</div><div style={{ fontFamily: MONO, fontSize: 22, fontWeight: 800, color: c }}>{nf(v)}</div></div>;
   const filtri = (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "12px 0" }}>
@@ -310,17 +313,21 @@ export default function MagazzinoTab({ wide }) {
               <thead><tr><th style={{ ...th, textAlign: "left" }}>Articolo</th><th style={th}>Inizio</th><th style={th}>Inscat.</th><th style={th}>Spedite</th>{wide && <th style={th}>Saldi / rett.</th>}<th style={th}>Fine</th></tr></thead>
               <tbody>
                 {righe.length === 0 && <tr><td colSpan={6} style={{ ...tdl, color: T3, padding: 14 }}>Nessun articolo da mostrare.</td></tr>}
-                {righe.map(({ a, v }) => (
-                  <tr key={a.id}>
-                    <td style={tdl}><div style={{ fontSize: 11, color: T3, fontWeight: 700 }}>{a.c}</div><div style={{ fontWeight: 600 }}>{nomeCorto(a)}</div>
+                {righe.map(({ a, v }, i) => (
+                  <Fragment key={a.id}>
+                  {a.c !== righe[i - 1]?.a.c && (() => { const t = clienti.find((c) => c.c === a.c); return (
+                    <tr><td style={{ ...tdc, textAlign: "left", fontFamily: FONT }}>{a.c}</td><td style={tdc}>{nf(t.ini)}</td><td style={tdc}>{t.in ? nf(t.in) : "–"}</td><td style={tdc}>{t.sp ? nf(t.sp) : "–"}</td>{wide && <td style={tdc}>{t.ret ? nf(t.ret) : "–"}</td>}<td style={{ ...tdc, paddingRight: 13 }}>{nf(t.fine)}</td></tr>); })()}
+                  <tr>
+                    <td style={{ ...tdl, paddingLeft: 14 }}><div style={{ fontWeight: 600 }}>{nomeCorto(a)}</div>
                       {corr?.id === a.id && <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", margin: "6px 0" }}>
                         <input autoFocus inputMode="numeric" aria-label={`Giacenza giusta ${nome(a)}`} value={corr.n} onFocus={(e) => e.target.select()} onChange={(e) => setCorr({ id: a.id, n: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") salvaCorr(a, v); if (e.key === "Escape") setCorr(null); }} style={{ ...inp, width: 84, padding: "8px 6px", textAlign: "right", fontFamily: MONO }} />
                         <Bt disabled={busy} onClick={() => salvaCorr(a, v)}>Salva</Bt><Bt tono="vuoto" onClick={() => setCorr(null)}>Annulla</Bt>
                       </div>}</td>
                     <td style={td}>{nf(v.ini)}</td><td style={{ ...td, color: v.in ? GRN : T3 }}>{v.in ? nf(v.in) : "–"}</td><td style={{ ...td, color: v.sp ? RED : T3 }}>{v.sp ? nf(v.sp) : "–"}</td>
                     {wide && <td style={{ ...td, color: v.ret ? TXT : T3 }}>{v.ret ? nf(v.ret) : "–"}</td>}
-                    <td style={td}><button onClick={() => { setCorr({ id: a.id, n: String(v.fine) }); setMsg(null); }} aria-label={`Correggi giacenza ${nome(a)}`} title="Correggi la giacenza" style={{ minWidth: 44, minHeight: 34, padding: "4px 6px", border: `1px solid ${BRD2}`, borderRadius: 8, background: S0, fontFamily: MONO, fontSize: 13, fontWeight: 800, color: v.fine < 0 ? RED : TXT, cursor: "pointer" }}>{nf(v.fine)}</button></td>
+                    <td style={td}><button onClick={() => { setCorr({ id: a.id, n: String(v.fine) }); setMsg(null); }} aria-label={`Correggi giacenza ${nome(a)}`} title="Correggi la giacenza" style={{ minWidth: 44, minHeight: wide ? 24 : 32, padding: "1px 6px", border: `1px solid ${BRD2}`, borderRadius: 8, background: S0, fontFamily: MONO, fontSize: 13, fontWeight: 800, color: v.fine < 0 ? RED : TXT, cursor: "pointer" }}>{nf(v.fine)}</button></td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -374,13 +381,16 @@ export default function MagazzinoTab({ wide }) {
         <div style={{ ...card, overflow: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><th style={{ ...th, textAlign: "left" }}>Articolo</th><th style={th}>Giacenza</th><th style={th}>Contate</th><th style={th}>Diff.</th></tr></thead>
-            <tbody>{righe.map(({ a, v }) => { const diff = v.cont === null ? null : v.cont - v.fine; return (
-              <tr key={a.id}>
-                <td style={tdl}><div style={{ fontSize: 11, color: T3, fontWeight: 700 }}>{a.c}</div><div style={{ fontWeight: 600 }}>{nomeCorto(a)}</div></td>
+            <tbody>{righe.map(({ a, v }, i) => { const diff = v.cont === null ? null : v.cont - v.fine; return (
+              <Fragment key={a.id}>
+              {a.c !== righe[i - 1]?.a.c && <tr><td style={{ ...tdc, textAlign: "left", fontFamily: FONT }}>{a.c}</td><td style={tdc}>{nf(clienti.find((c) => c.c === a.c).fine)}</td><td style={tdc}></td><td style={tdc}></td></tr>}
+              <tr>
+                <td style={{ ...tdl, paddingLeft: 14 }}><div style={{ fontWeight: 600 }}>{nomeCorto(a)}</div></td>
                 <td style={td}>{nf(v.fine)}</td>
-                <td style={td}><input inputMode="numeric" aria-label={`Paia contate ${nome(a)}`} value={conta[a.id] ?? (v.cont ?? "")} onChange={(e) => setConta({ ...conta, [a.id]: e.target.value })} onBlur={() => salvaConta(a.id)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} style={{ ...inp, width: 76, padding: "8px 6px", textAlign: "right", fontFamily: MONO }} /></td>
-                <td style={{ ...td, fontWeight: 800, color: diff ? RED : GRN }}>{diff === null ? "" : diff === 0 ? "OK" : <>{diff > 0 ? "+" : ""}{diff}<br /><Bt tono="vuoto" disabled={busy} style={{ padding: "4px 8px", fontSize: 12, marginTop: 4 }} onClick={() => rettifica(a, v)}>Rettifica</Bt></>}</td>
-              </tr>); })}</tbody>
+                <td style={td}><input inputMode="numeric" aria-label={`Paia contate ${nome(a)}`} value={conta[a.id] ?? (v.cont ?? "")} onChange={(e) => setConta({ ...conta, [a.id]: e.target.value })} onBlur={() => salvaConta(a.id)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} style={{ ...inp, width: wide ? 110 : 84, padding: wide ? "2px 6px" : "6px", borderRadius: 8, textAlign: "right", fontFamily: MONO }} /></td>
+                <td style={{ ...td, fontWeight: 800, color: diff ? RED : GRN }}>{diff === null ? "" : diff === 0 ? "OK" : <>{diff > 0 ? "+" : ""}{diff} <Bt tono="vuoto" disabled={busy} style={{ padding: "1px 8px", minHeight: wide ? 24 : 32, fontSize: 12, borderRadius: 8 }} onClick={() => rettifica(a, v)}>Rettifica</Bt></>}</td>
+              </tr>
+              </Fragment>); })}</tbody>
           </table>
         </div>
       </>}
@@ -418,11 +428,11 @@ export default function MagazzinoTab({ wide }) {
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}><Bt disabled={busy} onClick={salvaArt}>Salva articolo</Bt><Bt tono="vuoto" onClick={() => setFa(null)}>Annulla</Bt></div>
         </div>}
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cerca articolo" aria-label="Cerca articolo" style={{ ...inp, margin: "12px 0" }} />
-        <div style={card}>{articoli.filter((a) => trova(a, q)).map((a) => (
-          <div key={a.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "8px 14px", borderBottom: `1px solid ${BRD}`, background: a.on === false ? S1 : "transparent" }}>
-            <div style={{ flex: "1 1 200px", fontSize: 14, fontWeight: 600, color: a.on === false ? T3 : TXT }}>{nome(a)}{a.on === false && " (disattivato)"}</div>
-            <Bt tono="vuoto" onClick={() => { setFa({ c: "", m: "", r: "", k: "", d: "", ...a }); setMsg(null); window.scrollTo?.(0, 0); }}>Modifica</Bt>
-            <Bt tono="vuoto" disabled={busy} onClick={() => scrivi(() => update(ref(db, `${ROOT}/art/${a.id}`), { on: a.on === false }), a.on === false ? "Articolo riattivato." : "Articolo disattivato.")}>{a.on === false ? "Riattiva" : "Disattiva"}</Bt>
+        <div style={card}>{articoli.filter((a) => trova(a, q)).map((a, i, l) => (
+          <div key={a.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "3px 14px", borderTop: i === 0 ? "none" : a.c !== l[i - 1].c ? ROSSO : GRIGIO, background: a.on === false ? S1 : "transparent" }}>
+            <div style={{ flex: "1 1 120px", minWidth: 0, fontSize: 13, fontWeight: 600, color: a.on === false ? T3 : TXT }}>{nome(a)}{a.on === false && " (disattivato)"}</div>
+            <Bt tono="vuoto" style={basso} onClick={() => { setFa({ c: "", m: "", r: "", k: "", d: "", ...a }); setMsg(null); window.scrollTo?.(0, 0); }}>Modifica</Bt>
+            <Bt tono="vuoto" style={basso} disabled={busy} onClick={() => scrivi(() => update(ref(db, `${ROOT}/art/${a.id}`), { on: a.on === false }), a.on === false ? "Articolo riattivato." : "Articolo disattivato.")}>{a.on === false ? "Riattiva" : "Disattiva"}</Bt>
           </div>))}</div>
       </>}
     </div>
